@@ -37,6 +37,9 @@ final class ArtistScout {
     /** On mobile data until the app is started again. Each one takes less than a megabyte. */
     private static final int MOST_ON_MOBILE = 24;
     private static final long TRY_AGAIN_MS = 60L * 60_000L;
+    /** How often TIDAL is asked for anything new by followed artists, and on mobile data. A few small calls each. */
+    private static final long LOOK_MS = 20L * 60L * 60_000L;
+    private static final long LOOK_ON_MOBILE_MS = 3L * 24L * 60L * 60_000L;
 
     private final Context context;
     private final ArtistFixInterceptor fix;
@@ -109,7 +112,7 @@ final class ArtistScout {
         if (library.isDue(now)) {
             boolean read = library.refresh(fix.newLoader(true), now);
             List<String> artists = library.artists();
-            Log.i(TAG, read ? "Following " + artists.size() + " artists, " + checked(artists) + " of them checked"
+            Trace.i(read ? "Following " + artists.size() + " artists, " + checked(artists) + " of them checked"
                     : "The list of followed artists could not be read");
             if (!read) {
                 return NOT_NOW_S * 10;
@@ -139,6 +142,9 @@ final class ArtistScout {
             }
         }
         if (group.isEmpty()) {
+            if (look(library.artists(), everything ? LOOK_MS : LOOK_ON_MOBILE_MS)) {
+                return NEXT_S;
+            }
             // On mobile data the rest is still waiting for Wi-Fi.
             return everything && !busy && failed.isEmpty() ? ALL_DONE_S : NOT_NOW_S;
         }
@@ -152,6 +158,29 @@ final class ArtistScout {
             failed.put(id, now);
         }
         return NEXT_S;
+    }
+
+    /**
+     * Looks for anything new by some of the artists. Those with news are checked in the next step.
+     *
+     * @return false when that has been done for all of them
+     */
+    private boolean look(List<String> artists, long everyMs) {
+        long now = System.currentTimeMillis();
+        int looks = 0;
+        for (String id : artists) {
+            if (looks < GROUP && !failed.containsKey(id) && ArtistFixInterceptor.homeOf(id).equals(id)
+                    && ArtistFixInterceptor.book().isTimeToLook(id, now, everyMs) && fix.canCall()) {
+                looks++;
+                if (fix.look(id, true) == null) {
+                    failed.put(id, now);
+                }
+            }
+        }
+        if (looks > 0) {
+            Trace.i("Looked for anything new by " + looks + " artists in " + (System.currentTimeMillis() - now) + " ms");
+        }
+        return looks > 0;
     }
 
     static int checked(List<String> artists) {

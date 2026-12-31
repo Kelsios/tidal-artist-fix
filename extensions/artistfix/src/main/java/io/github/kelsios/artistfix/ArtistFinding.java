@@ -94,6 +94,10 @@ public final class ArtistFinding {
     boolean creditsKnown;
     /** Rows that TIDAL's page does not have, taken from another profile's page, without entries. */
     final Map<String, Map<String, Object>> emptyRows = new LinkedHashMap<>();
+    /** A release of the last days is among them that Apple does not have yet, so it may not be clear whose it is. */
+    boolean unsettled;
+    /** For the next check. Stored on its own, because no page needs it. */
+    ArtistMemory memory;
     /** What happened, for the log. */
     final List<String> notes = new ArrayList<>();
     /** How a credits list is built that could not be read, for the log. */

@@ -177,7 +177,7 @@ public final class ArtistDot extends Drawable
         boolean isNew = state == null;
         state = next;
         if (next != null && !next.equals(REPORTED.put(artistId, next))) {
-            Log.i(TAG, artistId + ": the dot shows " + next);
+            Trace.i(artistId + ": the dot shows " + next);
         }
         stopPulse();
         if (next == null) {
@@ -292,7 +292,7 @@ public final class ArtistDot extends Drawable
         if (!reported && (found != null || now - sinceMs > REPORT_MS)) {
             reported = true;
             float[] at = found == null ? null : found.place();
-            Log.i(TAG, "Dot: name in the title " + (at == null ? "not found" : "found at " + Math.round(at[0] / density) + ", "
+            Trace.i("Dot: name in the title " + (at == null ? "not found" : "found at " + Math.round(at[0] / density) + ", "
                     + Math.round(at[1] / density) + " dp, " + Math.round(at[3] / density) + " dp tall"));
         }
         return found;

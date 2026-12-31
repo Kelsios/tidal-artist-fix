@@ -63,6 +63,11 @@ public final class ArtistFixInterceptor implements Interceptor {
     private static final long TYPED_MS = 1200L;
     /** By then the app shows what it was sent. */
     private static final long SHOWN_AFTER_MS = 1500L;
+    /** When an artist is opened again after this time, TIDAL is asked whether there is anything new. */
+    private static final long LOOK_MS = 2L * 60L * 60_000L;
+
+    /** Marks what is planned as a look and not as a check. */
+    private static final String LOOK = "look ";
 
     private static final ArtistFixInterceptor INSTANCE = new ArtistFixInterceptor();
 
@@ -152,7 +157,7 @@ public final class ArtistFixInterceptor implements Interceptor {
             ArtistScreen.onAppCreate(context);
             INSTANCE.scout = new ArtistScout(context, INSTANCE);
             INSTANCE.scout.start();
-            Log.i(TAG, "Started");
+            Log.i(TAG, Trace.isOn() ? "Started" : "Started. The detailed log is off, see Settings, Artist Fix.");
         }
     }
 
@@ -227,6 +232,7 @@ public final class ArtistFixInterceptor implements Interceptor {
     }
 
     static boolean isBeingChecked(String artistId) {
+        // A look for something new does not count, because mostly there is nothing.
         return INSTANCE.planned.contains(artistId) || INSTANCE.running.contains(artistId)
                 || INSTANCE.runningAhead.contains(artistId);
     }
@@ -258,6 +264,7 @@ public final class ArtistFixInterceptor implements Interceptor {
     /** Has every known artist checked again. The user's choices stay. */
     public static Recheck recheckAll() {
         INSTANCE.book.recheckAll();
+        INSTANCE.book.forgetMemories();
         INSTANCE.failedChecks.clear();
         INSTANCE.apple.forget();
         INSTANCE.creditLists.clear();
@@ -445,7 +452,7 @@ public final class ArtistFixInterceptor implements Interceptor {
             return null;
         }
         if (page) {
-            Log.i(TAG, id + ": shown as " + home);
+            Trace.i(id + ": shown as " + home);
         }
         return TidalCalls.derive(request, url != null ? url.forArtist(home) : ArtistCredits.forArtist(address, home)).build();
     }
@@ -540,7 +547,7 @@ public final class ArtistFixInterceptor implements Interceptor {
             describe(url.artistId, url.moduleId == null ? "page" : url.moduleId, original);
             return chain.proceed(request);
         }
-        Log.i(TAG, url.artistId + ": corrected " + changes + " in " + (System.nanoTime() - start) / 1_000_000 + " ms");
+        Trace.i(url.artistId + ": corrected " + changes + " in " + (System.nanoTime() - start) / 1_000_000 + " ms");
         return response.newBuilder()
                 .body(ResponseBody.create(type, fixed.getBytes(StandardCharsets.UTF_8)))
                 .build();
@@ -552,7 +559,7 @@ public final class ArtistFixInterceptor implements Interceptor {
         if (path.contains("contribut") || path.contains("credits")) {
             path = path.substring(path.indexOf('/', "https://".length()) + 1).replaceAll("[0-9]+", "N");
             if (described.size() < 40 && described.add(path)) {
-                Log.i(TAG, "Not corrected: " + path);
+                Trace.i("Not corrected: " + path);
             }
         }
     }
@@ -640,7 +647,7 @@ public final class ArtistFixInterceptor implements Interceptor {
                 if (path.equals(credits)) {
                     begin(page, json, choice, artistId, correction, loader, start);
                 } else if (credits != null && otherLists.add(path)) {
-                    Log.i(TAG, artistId + ": another list than the credits is not corrected");
+                    Trace.i(artistId + ": another list than the credits is not corrected");
                 }
             } catch (RuntimeException malformed) {
                 Log.w(TAG, "Could not correct the credits", malformed);
@@ -687,7 +694,9 @@ public final class ArtistFixInterceptor implements Interceptor {
                     tag = ArtistCredits.tagOf(fixed, part.items);
                     // The call may have been turned into one for the artist's main profile.
                     beginVisit(list, part.items, chain.request().header("If-None-Match"));
-                    aheadChecks.execute(() -> showsOriginal(artistId, part.items, list.original, SHOWN_AFTER_MS));
+                    if (Trace.isOn()) {
+                        aheadChecks.execute(() -> showsOriginal(artistId, part.items, list.original, SHOWN_AFTER_MS));
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -698,7 +707,7 @@ public final class ArtistFixInterceptor implements Interceptor {
             describe(artistId, "credits screen", original);
             return chain.proceed(request);
         }
-        Log.i(TAG, artistId + ": corrected [" + change + "], asked for " + offset + ", with " + loader.calls()
+        Trace.i(artistId + ": corrected [" + change + "], asked for " + offset + ", with " + loader.calls()
                 + " calls in " + (System.currentTimeMillis() - start) + " ms");
         try {
             if (path == null) {
@@ -798,7 +807,8 @@ public final class ArtistFixInterceptor implements Interceptor {
         try {
             List<String> texts = ArtistScreen.creditsOnScreen(delayMs);
             Boolean old = ArtistCredits.showsOriginal(texts, corrected, original);
-            Log.i(TAG, artistId + (texts.isEmpty() ? ": the credits screen could not be read" : ": the credits screen shows "
+            // Mostly it is closed again already.
+            Trace.i(artistId + (texts.isEmpty() ? ": the credits screen is not open" : ": the credits screen shows "
                     + (old == null ? "nothing that tells which list it is " : old ? "TIDAL's own list " : "the corrected list ")
                     + texts.subList(0, Math.min(old == null || old ? 24 : 6, texts.size()))));
             return old;
@@ -829,8 +839,8 @@ public final class ArtistFixInterceptor implements Interceptor {
                 });
         if (list != null) {
             parts.begin(list.path + choice, artistId, list.items, list.tidalStart, list.partSize());
-            if (!list.others.isEmpty() && described.add("others " + artistId + correction.atMs)) {
-                Log.i(TAG, artistId + ": credits from other profiles, with their place: " + list.others);
+            if (Trace.isOn() && !list.others.isEmpty() && described.add("others " + artistId + correction.atMs)) {
+                Trace.i(artistId + ": credits from other profiles, with their place: " + list.others);
             }
         }
         return list;
@@ -857,7 +867,7 @@ public final class ArtistFixInterceptor implements Interceptor {
             String cleaned = search.rewrite(address, json, ids -> book.duplicates(ids, library.artists()));
             if (cleaned != null) {
                 shown = cleaned.getBytes(StandardCharsets.UTF_8);
-                Log.i(TAG, "Search: listed every artist once");
+                Trace.i("Search: listed every artist once");
             } else if (book.mentionsDuplicates(json) && described.add("search")) {
                 Log.w(TAG, "Search: an artist is listed twice, but the layout is unknown");
                 logLong(ArtistPage.outline(json));
@@ -958,7 +968,7 @@ public final class ArtistFixInterceptor implements Interceptor {
                 found.add(id + ": " + (profile == null ? "unreadable" : profile.releases == 0 ? "empty"
                         : profile.artist.isEmpty() ? "unclear" : profile.artist));
             }
-            Log.i(TAG, "Quick look at " + profiles.size() + " profiles called " + name + ": " + found + ", "
+            Trace.i("Quick look at " + profiles.size() + " profiles called " + name + ": " + found + ", "
                     + loader.calls() + " calls to TIDAL, " + appleLoader.usage.calls() + " to Apple, "
                     + (System.currentTimeMillis() - start) + " ms");
         } finally {
@@ -978,8 +988,13 @@ public final class ArtistFixInterceptor implements Interceptor {
             lastPage = id;
             // What opens for this profile is another one, and that is the one to keep up to date.
             boolean other = !homeOf(id).equals(id);
-            if (!(other ? planned.contains(homeOf(id)) : plan(id, CHECK_DELAY_MS)) && entry != null && entry.state == ArtistBook.State.MIXED) {
-                ArtistPicker.offerChoice(id, entry.name);
+            if (!(other ? planned.contains(homeOf(id)) : plan(id, CHECK_DELAY_MS))) {
+                if (entry != null && entry.state == ArtistBook.State.MIXED) {
+                    ArtistPicker.offerChoice(id, entry.name);
+                }
+                if (!other) {
+                    planLook(id);
+                }
             }
             if (ArtistDot.isOn()) {
                 ArtistDot.update(id);
@@ -1008,6 +1023,57 @@ public final class ArtistFixInterceptor implements Interceptor {
             });
         }
         return true;
+    }
+
+    /**
+     * Something new may have come out since the last check, under this profile or another one. The user only
+     * notices this if there is: then the artist is checked and the page brought up to date.
+     */
+    private void planLook(String id) {
+        if (!canCall() || !book.isTimeToLook(id, System.currentTimeMillis(), LOOK_MS) || !planned.add(LOOK + id)) {
+            return;
+        }
+        checks.execute(() -> {
+            try {
+                Thread.sleep(CHECK_DELAY_MS);
+                if (Boolean.TRUE.equals(look(id, false))) {
+                    plan(id, 0L);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Could not look for anything new by " + id, t);
+            } finally {
+                planned.remove(LOOK + id);
+            }
+        });
+    }
+
+    /**
+     * Asks TIDAL whether there is anything new for an artist. If there is, the artist is due for a check.
+     *
+     * @return null when TIDAL could not be read
+     */
+    Boolean look(String id, boolean ahead) {
+        ArtistBook.Entry entry = book.entry(id);
+        if (entry == null) {
+            return false;
+        }
+        ArtistMemory memory = book.memory(id);
+        String news = "checked by an older version";
+        if (memory != null) {
+            TidalCalls.Loader loader = newLoader(ahead);
+            news = ArtistNews.since(memory, id, entry.name,
+                    ArtistPageUrl.parse("https://api.tidal.com/v2/artist/" + id), loader, loader::prepare);
+            if (news == null) {
+                return null;
+            }
+            // Also when there is something new: a check that finds nothing in it must not be repeated for it.
+            book.remember(id, memory);
+        }
+        if (!news.isEmpty()) {
+            Trace.i("New for " + entry.name + " (" + id + "): " + news);
+        }
+        book.looked(id, !news.isEmpty(), System.currentTimeMillis());
+        return !news.isEmpty();
     }
 
     /** Says once per kind of answer how it is built, but not what it contains. */
@@ -1069,7 +1135,7 @@ public final class ArtistFixInterceptor implements Interceptor {
             });
         }
         done.await();
-        Log.i(TAG, "Checked " + artistIds.size() + " artists in advance with " + usage.calls() + " calls to Apple in "
+        Trace.i("Checked " + artistIds.size() + " artists in advance with " + usage.calls() + " calls to Apple in "
                 + (System.currentTimeMillis() - start) + " ms, " + usage.waitedMs() + " ms of it waiting");
         return failed;
     }
@@ -1110,6 +1176,11 @@ public final class ArtistFixInterceptor implements Interceptor {
                         }
 
                         @Override
+                        public ArtistMemory memory() {
+                            return book.memory(artistId);
+                        }
+
+                        @Override
                         public void onName(String name) {
                             names.put(artistId, name);
                             ArtistDot.update(artistId);
@@ -1134,9 +1205,11 @@ public final class ArtistFixInterceptor implements Interceptor {
             }
             if (ahead && !finding.complete && isOffline()) {
                 // Nobody is looking, so rather nothing than half a result. It goes on when there is a connection.
-                Log.i(TAG, "Check " + finding.name + " (" + artistId + "): no connection, again later");
+                Trace.i("Check " + finding.name + " (" + artistId + "): no connection, again later");
                 return false;
             }
+            // Also when something is missing: what Apple has said so far is still true.
+            book.remember(artistId, finding.memory);
             boolean news = book.put(finding);
             if (news) {
                 outdate(artistId);
@@ -1195,6 +1268,9 @@ public final class ArtistFixInterceptor implements Interceptor {
     }
 
     private static void log(ArtistFinding finding, ArtistBook.Entry entry, String effort) {
+        if (!Trace.isOn()) {
+            return;
+        }
         StringBuilder line = new StringBuilder("Check ").append(finding.name).append(" (").append(finding.artistId)
                 .append("): ").append(entry.state).append(finding.fromLibrary ? " by library" : "")
                 .append(finding.complete ? "" : entry.complete ? ", but with gaps, so the result from before stays" : ", incomplete")
@@ -1206,7 +1282,7 @@ public final class ArtistFixInterceptor implements Interceptor {
                     .append(group.genre).append(' ').append(group.elsewhere ? "from another profile, e.g. " : "")
                     .append(titles(group.elsewhere ? group.examples : group.releases, few ? 3 : 25));
         }
-        Log.i(TAG, line.toString());
+        Trace.i(line.toString());
     }
 
     private static String titles(List<Map<String, Object>> releases, int most) {

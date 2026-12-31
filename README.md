@@ -13,6 +13,7 @@ It works with the plain TIDAL app, and together with other patches such as [Mate
 - **One profile per artist.** Search lists an artist once, and every link leads to the same page.
 - **Asks when it is not clear.** If two artists really share a page, you choose, with covers and titles. You can also show or hide single releases and songs.
 - **Automatic and light.** Pages open at normal speed. Artists you follow are checked in advance, everybody else when you open them.
+- **Notices new releases**, also when TIDAL files them under the wrong profile.
 - **Export and import.** Save your choices as a file and take them to another phone.
 
 A small dot next to the artist's name shows the state of the page.
@@ -43,10 +44,12 @@ The settings are in the TIDAL app under **Settings → Artist Fix**, right below
 | One profile per artist | Search lists an artist once, and every link opens the same profile |
 | Hints on the page | Asks you when a page is mixed, and says what was changed |
 | Dot on the artist page | Shows the state of the correction next to the name |
-| Check artists in advance | Those you follow and those you search for |
-| Also on mobile data | Checks in advance only what was never checked or has gaps, usually less than 1 MB per artist |
+| Check artists in advance | Those you follow and those you search for. Looks for new releases once a day. |
+| Also on mobile data | Checks in advance only what was never checked, has gaps or is new, usually less than 1 MB per artist |
 | Check all artists again | If something looks wrong. Your choices stay. |
 | Storage | Shows how much space the results take up, and deletes them |
+| Detailed log | Writes down what is decided and why. Off unless you need it. |
+| Save log | Saves it as a text file, to send along when you report a problem |
 
 ## Export and import
 
@@ -57,6 +60,12 @@ The settings are in the TIDAL app under **Settings → Artist Fix**, right below
 ## Privacy
 
 To find out who is who, the app compares TIDAL's pages with Apple's public music catalogue. Album barcodes, Apple's artist and album numbers and your country are sent to `itunes.apple.com`, without anything about you, your account or your library. There is no other server, and no tracking.
+
+## Report a problem
+
+1. Turn on **Settings → Artist Fix → Detailed log**.
+2. Do again what went wrong, for example open the artist.
+3. Tap **Save log** and attach the file to an [issue](https://github.com/Kelsios/tidal-artist-fix/issues). It names the artists that were checked, but contains nothing about your account.
 
 ## How it works
 

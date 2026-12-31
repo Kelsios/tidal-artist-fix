@@ -267,7 +267,7 @@ final class ArtistScreen {
             if (worked) {
                 WORKS.put(kind, down);
             }
-            Log.i(TAG, "Refresh of " + kind + " via " + down + ": " + (worked ? "worked" : "no effect") + " in " + ms + " ms");
+            Trace.i("Refresh of " + kind + " via " + down + ": " + (worked ? "worked" : "no effect") + " in " + ms + " ms");
             onChecked.run(worked);
         }, LOOK_MS);
     }

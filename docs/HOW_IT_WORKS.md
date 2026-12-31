@@ -5,8 +5,25 @@
 - Pages open at normal speed. An artist that was never checked is checked right after the page has loaded, and the page refreshes itself if something changes. Results are stored on the device, so the next time the page is right at once.
 - Artists you follow are checked in advance, and so is one that was never checked when you type the whole name into the search. The screen can be off while TIDAL plays music.
 - Apple allows about 20 lookups a minute, which is what limits the speed. Eight artists at a time therefore share their lookups in advance. An artist you open goes first.
-- Artists you open are checked on any connection. In advance, mobile data is only used for what was never checked or has gaps, for at most 24 followed artists each time the app is started. With battery saver, data saver or roaming, nothing is checked in advance.
+- Artists you open are checked on any connection. In advance, mobile data is only used for what was never checked, has gaps or is new, for at most 24 followed artists each time the app is started. With battery saver, data saver or roaming, nothing is checked in advance.
 - If TIDAL or Apple cannot be reached, TIDAL's own page is shown.
+
+## New releases
+
+TIDAL's page of an artist lists the newest releases first. So one small call for each profile of the name, and one search for the name, show whether there is anything new. None of that involves Apple.
+
+- This happens in the background when you open an artist again after two hours, and once a day for artists you follow (every three days on mobile data).
+- Only if something is new, the artist is checked. The page is then completed while it is open, usually within a few seconds.
+
+| What comes out | What you see |
+| :--- | :--- |
+| A release under the right profile | At once, because TIDAL's own page has it. On a page without a clear owner after the check. |
+| A release under another profile of the name, also one that is new or belongs to somebody else | It is added after the check. |
+| A namesake's release on your artist's page | At first it is there, and after the check it is gone. |
+| A release that Apple does not have yet | It is shown. The artist is checked again once a day for up to ten days, until it is clear whose it is. |
+| A release that TIDAL files under none of these profiles, but only under a guest or partner | It is found with the next full check. |
+
+A full check is repeated after 14 days for corrected pages and after 30 days for all others, in case TIDAL or Apple have corrected something older. It takes few calls, because what Apple has said about a release is remembered for two months. *Check all artists again* forgets that as well.
 
 ## What decides
 
@@ -56,11 +73,15 @@ If the old fork of MaterialTidal is patched into the same app, this version does
 
 ## The log
 
+The detailed log shows what was decided and why. It is off unless you turn it on in the settings, and then the long parts of it are not even put together. Problems are always logged, but there are hardly any.
+
+Android keeps it, in memory and only the last lines of it, so it does not add up over time. *Save log* in the settings writes to a file what is there. With a computer you can also follow it live:
+
 ```sh
 adb logcat -s TidalArtistFix
 ```
 
-It shows what was decided and why. It never contains sign-in data, but it does name the artists that were checked.
+It never contains sign-in data, but it does name the artists that were checked.
 
 ## The exported file
 

@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.widget.Toast;
@@ -23,8 +24,8 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * Lets the user pick a file with Android's own dialog and writes the choices to it, or reads them. This
- * way no permission is needed, and any place works, a cloud folder as well.
+ * Lets the user pick a file with Android's own dialog and writes the choices or the log to it, or reads the
+ * choices. This way no permission is needed, and any place works, a cloud folder as well.
  *
  * <p>Android's own fragments receive the answer without any help of the activity, and TIDAL does not use
  * them. The class and its constructor have to be public, because Android creates it again after the app
@@ -36,6 +37,7 @@ public final class ArtistFiles extends Fragment {
     private static final String TAG = "TidalArtistFix";
     private static final int EXPORT = 1;
     private static final int IMPORT = 2;
+    private static final int LOG = 3;
 
     public ArtistFiles() {
     }
@@ -46,11 +48,22 @@ public final class ArtistFiles extends Fragment {
             tell(activity, Look.text("You have not chosen anything yet", "Du hast noch nichts ausgewählt"));
             return;
         }
-        String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
-        ask(activity, EXPORT, new Intent(Intent.ACTION_CREATE_DOCUMENT)
+        ask(activity, EXPORT, newFile("application/json", "tidal-artist-fix-" + now("yyyy-MM-dd") + ".json"));
+    }
+
+    static void saveLog(Activity activity) {
+        ask(activity, LOG, newFile("text/plain", "tidal-artist-fix-log-" + now("yyyy-MM-dd-HHmm") + ".txt"));
+    }
+
+    private static String now(String pattern) {
+        return new SimpleDateFormat(pattern, Locale.ROOT).format(new Date());
+    }
+
+    private static Intent newFile(String type, String name) {
+        return new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/json")
-                .putExtra(Intent.EXTRA_TITLE, "tidal-artist-fix-" + day + ".json"));
+                .setType(type)
+                .putExtra(Intent.EXTRA_TITLE, name);
     }
 
     static void importChoices(Activity activity) {
@@ -94,7 +107,7 @@ public final class ArtistFiles extends Fragment {
         new Thread(() -> {
             String message;
             try {
-                message = what == EXPORT ? write(app, file) : read(app, file);
+                message = what == EXPORT ? write(app, file) : what == LOG ? writeLog(app, file) : read(app, file);
             } catch (IllegalArgumentException wrong) {
                 message = Look.text("This is not a file with artist choices", "Das ist keine Datei mit einer Künstlerauswahl");
             } catch (Exception e) {
@@ -102,7 +115,9 @@ public final class ArtistFiles extends Fragment {
                 message = Look.text("The file could not be read or written", "Die Datei konnte nicht gelesen oder geschrieben werden");
             }
             tell(app, message);
-            ArtistSettings.refresh();
+            if (what != LOG) {
+                ArtistSettings.refresh();
+            }
         }, "TidalArtistFix-Files").start();
     }
 
@@ -118,9 +133,41 @@ public final class ArtistFiles extends Fragment {
             }
             out.write(bytes);
         }
-        Log.i(TAG, "Exported the choices for " + choices.size() + " artists");
+        Trace.i("Exported the choices for " + choices.size() + " artists");
         return Look.text("Saved your choices for " + choices.size() + " artists",
                 "Deine Auswahl für " + choices.size() + " Künstler ist gespeichert");
+    }
+
+    /**
+     * Android keeps the log, not this patch, and lets every app read what the app itself has written there. What
+     * is saved with it is what one needs to know to make sense of it.
+     */
+    private static String writeLog(Context context, Uri file) throws IOException {
+        String app = "";
+        try {
+            app = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        } catch (Exception unknown) {
+            // Then it stays empty.
+        }
+        String about = "TIDAL " + app + ", Android " + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL
+                + "\nSwitches: " + Prefs.all() + ", detailed log " + (Trace.isOn() ? "on" : "off") + "\n\n";
+        Process logcat = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-s", TAG).redirectErrorStream(true).start();
+        try (InputStream in = logcat.getInputStream();
+             OutputStream out = context.getContentResolver().openOutputStream(file, "wt")) {
+            if (out == null) {
+                throw new IOException("No file");
+            }
+            out.write(about.getBytes(StandardCharsets.UTF_8));
+            byte[] part = new byte[16 * 1024];
+            for (int n = in.read(part); n >= 0; n = in.read(part)) {
+                out.write(part, 0, n);
+            }
+        } finally {
+            logcat.destroy();
+        }
+        return Trace.isOn() ? Look.text("Log saved", "Protokoll gespeichert")
+                : Look.text("Log saved. It only has problems in it, because the detailed log is off.",
+                "Protokoll gespeichert. Es enthält nur Probleme, weil das ausführliche Protokoll aus ist.");
     }
 
     private static String read(Context context, Uri file) throws IOException {
@@ -139,7 +186,7 @@ public final class ArtistFiles extends Fragment {
         }
         ArtistChoices choices = ArtistChoices.read(new String(text.toByteArray(), StandardCharsets.UTF_8));
         int changed = ArtistFixInterceptor.importChoices(choices);
-        Log.i(TAG, "Imported choices for " + choices.artists.size() + " artists, " + changed + " of them new or different");
+        Trace.i("Imported choices for " + choices.artists.size() + " artists, " + changed + " of them new or different");
         return changed == 0
                 ? Look.text("Everything in this file is here already", "Alles aus dieser Datei ist schon da")
                 : Look.text("Took over your choices for " + changed + " artists. Their pages are completed one after the other.",

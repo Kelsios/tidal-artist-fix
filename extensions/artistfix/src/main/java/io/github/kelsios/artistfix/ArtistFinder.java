@@ -55,6 +55,8 @@ final class ArtistFinder {
     private static final int MAX_DONORS = 4;
     /** Other profiles of the name whose page is looked at. Each one is a single call. */
     private static final int MAX_NEIGHBORS = 12;
+    /** Profiles on which something new is looked for later. */
+    private static final int MOST_PROFILES_WATCHED = 16;
     /** Searches for joint releases that name somebody else first, and pages of those others. */
     private static final int MAX_JOINT_SEARCHES = 4;
     private static final int MAX_CO_ARTISTS = 3;
@@ -90,6 +92,8 @@ final class ArtistFinder {
         final Set<String> labels;
         final Set<String> partners;
         boolean asked;
+        /** Also in a second country. */
+        boolean askedTwice;
         /** What Apple has under this barcode. */
         Release apple;
         String group;
@@ -150,6 +154,9 @@ final class ArtistFinder {
         /** Other profiles of this name for which it is settled whose they are. */
         List<ArtistBook.Namesake> namesakes(ArtistName name);
 
+        /** What an earlier check left behind, or null. */
+        ArtistMemory memory();
+
         /** Told as soon as the page has been read. */
         void onName(String name);
     }
@@ -185,6 +192,13 @@ final class ArtistFinder {
     private ArtistFinding finding;
     /** By Apple's IDs of the artists. */
     private final Map<String, ArtistSongs> songLists = new HashMap<>();
+    /** Null when nothing is known that is still good. */
+    private ArtistMemory before;
+    private ArtistMemory memory;
+    /** Everything whose barcode has been looked up, now or for an earlier check. */
+    private final Set<Item> lookedUp = new LinkedHashSet<>();
+    /** Profiles whose page has been looked at. */
+    private final Set<String> seen = new HashSet<>();
     private int barcodesPerCall = BARCODES_PER_CALL;
     private int barcodeCalls;
     private boolean longListTried;
@@ -239,11 +253,26 @@ final class ArtistFinder {
         name = new ArtistName(written);
         knowledge.onName(written);
         finding = new ArtistFinding(url.artistId, written, nowMs);
-        if (name.key().isEmpty()) {
-            return finding;
+        ArtistMemory earlier = knowledge.memory();
+        memory = ArtistMemory.after(earlier, store, nowMs);
+        before = memory.continues(earlier) ? earlier : null;
+        finding.memory = memory;
+        if (earlier != null) {
+            memory.pages.putAll(earlier.pages);
+            memory.profiles.addAll(earlier.profiles);
         }
+        see(url.artistId, page);
+        if (!name.key().isEmpty()) {
+            find(page, onPage);
+            remember();
+        }
+        return finding;
+    }
+
+    private void find(String page, List<Map<String, Object>> onPage) {
         // Start with what is there already, while the complete lists are still loading.
         addItems(onPage);
+        recall(true);
         identify(true);
         if (artists.size() == 1 && count(biggest()) > 0) {
             // Apple needs several seconds for these. Usually nobody else turns up, and then it is the right question.
@@ -259,16 +288,18 @@ final class ArtistFinder {
         }
         if (items.isEmpty()) {
             finding.empty = unreadable.isEmpty() && ArtistPage.topTracks(page).isEmpty();
-            return finding;
+            return;
         }
+        recall(false);
         assign();
         identify(false);
         lookInSecondStore();
         String main = biggest();
         if (main == null) {
             finding.notes.add(items.size() + " releases, no artist of this name at Apple");
-            return finding;
+            return;
         }
+        memory.artists.addAll(present());
         useClues(main);
         trustTheRest(main);
         decide(main);
@@ -292,7 +323,102 @@ final class ArtistFinder {
         if (finding.tracks.isEmpty() && finding.added() > 0) {
             finding.tracks.addAll(ArtistProfile.readTracks(page, url.artistId, url, tidalGet));
         }
-        return finding;
+    }
+
+    // ---- What earlier checks have found out ----
+
+    /**
+     * Takes the answers for barcodes that have been looked up before, and loads the catalogues of the artists
+     * they lead to, usually in a single call.
+     *
+     * @param first true to load all catalogues that were needed the last time
+     */
+    private void recall(boolean first) {
+        if (before == null) {
+            return;
+        }
+        List<Item> here = new ArrayList<>();
+        List<Item> abroad = new ArrayList<>();
+        for (Item item : items) {
+            if (!item.asked && recall(item)) {
+                (item.apple != null && before.abroad.contains(item.apple.artistId) ? abroad : here).add(item);
+            }
+        }
+        Set<String> known = new LinkedHashSet<>();
+        if (first) {
+            coArtists.addAll(before.coArtists);
+            known.addAll(before.artists);
+            known.removeAll(before.abroad);
+        }
+        if (meetNewArtists(here, known, store) && !abroad.isEmpty()) {
+            meetAbroad(abroad);
+        }
+        if (!first) {
+            // As if they had been asked for now, so that a very long page does not look different with every check.
+            // Whatever is new was at the top of the page and has been looked up already.
+            barcodeCalls = Math.max(barcodeCalls, (lookedUp.size() + BARCODES_PER_CALL - 1) / BARCODES_PER_CALL);
+        }
+    }
+
+    private void meetAbroad(List<Item> some) {
+        Set<String> found = new HashSet<>(artists.keySet());
+        meetNewArtists(some, Collections.<String>emptySet(), secondStore());
+        for (String key : artists.keySet()) {
+            if (!found.contains(key)) {
+                memory.abroad.add(key);
+            }
+        }
+    }
+
+    private String secondStore() {
+        return "us".equals(store) ? "gb" : "us";
+    }
+
+    /** @return true when it is known what Apple has under the barcode */
+    private boolean recall(Item item) {
+        if (before == null || item.barcode == null || !before.isKnown(item.barcode)) {
+            return false;
+        }
+        item.apple = before.release(item.barcode);
+        item.asked = true;
+        item.askedTwice = before.isSettled(item.barcode);
+        lookedUp.add(item);
+        return true;
+    }
+
+    /** For the next check. What Apple does not have yet may just be too new. */
+    private void remember() {
+        for (Item item : lookedUp) {
+            if (item.apple != null || !isNew(item)) {
+                memory.remember(item.barcode, item.apple, item.askedTwice);
+            }
+        }
+        memory.coArtists.addAll(coArtists);
+        if (memory.pages.size() > MOST_PROFILES_WATCHED) {
+            memory.pages.keySet().retainAll(seen);
+        }
+        // Whose these are may become clear when Apple has them, too.
+        for (Item item : items) {
+            finding.unsettled |= item.apple == null && item.group == null && isNew(item);
+        }
+        for (List<Item> there : strangers.values()) {
+            for (Item item : there) {
+                finding.unsettled |= item.apple == null && isNew(item);
+            }
+        }
+    }
+
+    private boolean isNew(Item item) {
+        return ArtistMemory.isNew(ArtistPage.text(item.release, "releaseDate"), nowMs);
+    }
+
+    /** Remembers what is on a page, so that something new is noticed later. */
+    private void see(String profile, String page) {
+        Set<String> releases = page == null ? null : ArtistNews.releasesOn(page);
+        if (releases != null) {
+            memory.see(profile, releases);
+            seen.add(profile);
+        }
     }
 
     private void addItems(List<Map<String, Object>> releases) {
@@ -339,15 +465,15 @@ final class ArtistFinder {
             for (int i = 0; i < amount; i++) {
                 some.add(open.get(i * open.size() / amount));
             }
-            if (!ask(some, store) || !meetNewArtists(some, store)) {
+            if (!ask(some, store) || !meetNewArtists(some, Collections.<String>emptySet(), store)) {
                 return;
             }
         }
     }
 
-    /** Loads the catalogues of artists of this name that were not known yet. */
-    private boolean meetNewArtists(List<Item> some, String country) {
-        Set<String> newArtists = new LinkedHashSet<>();
+    /** Loads the catalogues of artists of this name that were not known yet, and of {@code others}. */
+    private boolean meetNewArtists(List<Item> some, Set<String> others, String country) {
+        Set<String> newArtists = new LinkedHashSet<>(others);
         for (Item item : some) {
             if (item.apple != null && !artists.containsKey(item.apple.artistId)
                     && !coArtists.contains(item.apple.artistId) && name.isCredited(item.apple.credit)) {
@@ -377,17 +503,19 @@ final class ArtistFinder {
 
     /** Not everything is sold everywhere, but Apple's IDs are the same in all countries. */
     private void lookInSecondStore() {
-        String other = "us".equals(store) ? "gb" : "us";
         List<Item> open = new ArrayList<>();
         for (Item item : items) {
-            if (item.group == null && item.apple == null && item.asked) {
+            if (item.group == null && item.apple == null && item.asked && !item.askedTwice) {
                 open.add(item);
             }
         }
         // One call has to do.
         List<Item> some = open.subList(0, Math.min(open.size(), barcodesPerCall));
-        if (!some.isEmpty() && ask(some, other)) {
-            meetNewArtists(some, other);
+        if (!some.isEmpty() && ask(some, secondStore())) {
+            for (Item item : some) {
+                item.askedTwice = true;
+            }
+            meetAbroad(some);
         }
     }
 
@@ -411,6 +539,7 @@ final class ArtistFinder {
             }
         }
         List<Release> left = new ArrayList<>(found);
+        lookedUp.addAll(some);
         for (Item item : some) {
             item.asked = true;
             int best = 0;
@@ -458,6 +587,7 @@ final class ArtistFinder {
         if (limited) {
             barcodesPerCall = BARCODES_PER_SMALL_CALL;
         } else {
+            lookedUp.addAll(some);
             for (Item item : some) {
                 item.asked = true;
             }
@@ -627,7 +757,9 @@ final class ArtistFinder {
                 // Next to other strays, or in writing that the artist never uses, it is most likely one.
                 Set<String> unusual = ArtistClues.scripts(ArtistPage.text(item.release, "title"));
                 boolean foreignWriting = !unusual.isEmpty() && !ArtistClues.overlap(unusual, scripts);
-                (strays >= STRAYS_FOR_SUSPICION || foreignWriting ? unlikely : unclear).releases.add(item.release);
+                // What has just come out is shown until Apple has it, too.
+                boolean suspicious = strays >= STRAYS_FOR_SUSPICION && !isNew(item) || foreignWriting;
+                (suspicious ? unlikely : unclear).releases.add(item.release);
             }
         }
         add(unclear);
@@ -655,12 +787,23 @@ final class ArtistFinder {
         // Several releases of one of Apple's artists here are most likely by one person after all.
         Set<String> single = new HashSet<>(present());
         single.removeIf(key -> count(key) > 1);
+        Set<String> scripts = new HashSet<>(ArtistClues.scripts(finding.name));
+        for (Item item : items) {
+            if (trusted.contains(item.group)) {
+                scripts.addAll(ArtistClues.scripts(ArtistPage.text(item.release, "title")));
+            }
+        }
         // Asked for in the same way later on, so it is one call for both.
         Set<String> ourselves = new LinkedHashSet<>(present());
         ourselves.retainAll(trusted);
         ArtistSongs songs = doubtful.isEmpty() ? null : songsOf(ourselves);
         for (Item item : doubtful) {
             String title = ArtistPage.text(item.release, "title");
+            Set<String> writing = ArtistClues.scripts(title);
+            if (!writing.isEmpty() && !ArtistClues.overlap(writing, scripts)) {
+                // Apple says it is somebody else's, and the artist never writes like that.
+                continue;
+            }
             boolean ours = songs != null && (songs.hasOriginalOf(title)
                     || Json.intVal(item.data, "numberOfTracks", 0) == 1 && songs.has(item.release));
             for (Release r : artists.get(main).releases()) {
@@ -885,7 +1028,7 @@ final class ArtistFinder {
         /** Clearly the same artist's, so everything there counts that is not known to be a stray. */
         final boolean clear;
         /** Releases there that belong to somebody else. */
-        final Set<Item> foreign = new HashSet<>();
+        final Set<Item> foreign = new LinkedHashSet<>();
         /** Releases there that this profile has as well. */
         final Set<String> known = new HashSet<>();
         /** Songs on its list of credits, and how many of them are the artist's. */
@@ -1014,13 +1157,15 @@ final class ArtistFinder {
         if (donors.containsKey(profile) || donors.size() == MAX_DONORS || profile.equals(url.artistId)) {
             return;
         }
-        boolean onlySongs = withoutReleases.contains(profile);
+        // That may have been true the last time, but TIDAL can file something new anywhere.
+        boolean onlySongs = withoutReleases.contains(profile) && !hasAnyOf(plausible, pageOf(profile));
         if (!onlySongs) {
             List<String> addresses = new ArrayList<>(ArtistProfile.addresses(profile, url));
             addresses.removeIf(address -> pages.containsKey(profile) && address.equals(url.pageOf(profile)));
             tidalPrepare.accept(addresses);
         }
         String page = pageOf(profile);
+        see(profile, page);
         List<Map<String, Object>> releases = onlySongs && page != null ? new ArrayList<>()
                 : ArtistProfile.readReleases(page, profile, url, tidalGet, new ArrayList<>());
         if (releases == null) {
@@ -1041,6 +1186,20 @@ final class ArtistFinder {
         }
         strangers.remove(profile);
         donors.put(profile, donor);
+    }
+
+    private boolean hasAnyOf(List<Release> plausible, String page) {
+        try {
+            List<Map<String, Object>> releases = ArtistPage.releases(page);
+            for (Map<String, Object> release : releases == null ? new ArrayList<Map<String, Object>>() : releases) {
+                if (fitting(new Item(release), plausible) != null) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException malformed) {
+            // Then there is nothing to be found out here.
+        }
+        return false;
     }
 
     /** The release at Apple that this one most likely is, or null. */
@@ -1069,21 +1228,14 @@ final class ArtistFinder {
      * @return false when it is not known which ones there are
      */
     private boolean lookAtNeighbors(List<Release> plausible, Map<String, Donor> donors, Set<String> found) {
+        // Without it, the search for single releases still finds the most important ones.
+        Set<String> listed = ArtistNews.profilesIn(tidalGet.apply(url.search("ARTISTS", finding.name)), name);
         Set<String> profiles = new LinkedHashSet<>();
-        List<Object> listed = null;
-        try {
-            listed = Json.arr(Json.obj(Json.parseObject(
-                    tidalGet.apply(url.search("ARTISTS", finding.name))), "artists"), "items");
-            for (Object o : listed == null ? Collections.emptyList() : listed) {
-                Map<String, Object> artist = ArtistAlbumMatcher.asMap(o);
-                if (name.is(Json.str(artist, "name", "")) && profiles.size() < MAX_NEIGHBORS) {
-                    profiles.add(Json.str(artist, "id", ""));
-                }
-            }
-        } catch (RuntimeException malformed) {
-            // The search for single releases still finds the most important ones.
+        if (listed != null) {
+            List<String> named = new ArrayList<>(listed);
+            memory.profiles.addAll(named);
+            profiles.addAll(named.subList(0, Math.min(MAX_NEIGHBORS, named.size())));
         }
-        profiles.remove("");
         profiles.remove(url.artistId);
         profiles.removeAll(donors.keySet());
         List<String> addresses = new ArrayList<>();
@@ -1094,6 +1246,7 @@ final class ArtistFinder {
         Map<String, Integer> promising = new HashMap<>();
         for (String profile : profiles) {
             String page = pageOf(profile);
+            see(profile, page);
             try {
                 List<Map<String, Object>> releases = ArtistPage.releases(page);
                 if (releases == null) {
@@ -1850,7 +2003,7 @@ final class ArtistFinder {
     private void askAll(Collection<Item> some) {
         List<Item> open = new ArrayList<>();
         for (Item item : some) {
-            if (item.barcode != null && !item.asked) {
+            if (item.barcode != null && !item.asked && !recall(item)) {
                 open.add(item);
             }
         }

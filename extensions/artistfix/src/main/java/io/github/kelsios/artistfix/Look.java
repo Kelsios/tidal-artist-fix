@@ -174,7 +174,7 @@ final class Look {
     }
 
     enum Icon {
-        BACK, NEXT, ARTIST, HINT, DOT, AHEAD, MOBILE, MERGE, REFRESH, STORAGE, EXPORT, IMPORT
+        BACK, NEXT, ARTIST, HINT, DOT, AHEAD, MOBILE, MERGE, REFRESH, STORAGE, EXPORT, IMPORT, LOG
     }
 
     static Drawable icon(Icon icon, int color, float density) {
@@ -257,6 +257,12 @@ final class Look {
                     lines(canvas, 4.5f, 14.5f, 4.5f, 19.5f, 19.5f, 19.5f, 19.5f, 14.5f);
                     lines(canvas, 12, 4.5f, 12, 15.5f);
                     lines(canvas, 8, 11.5f, 12, 15.5f, 16, 11.5f);
+                    break;
+                case LOG:
+                    canvas.drawRoundRect(5f, 4f, 19f, 20f, 2.5f, 2.5f, paint);
+                    lines(canvas, 8.5f, 9, 15.5f, 9);
+                    lines(canvas, 8.5f, 12.5f, 15.5f, 12.5f);
+                    lines(canvas, 8.5f, 16, 12.5f, 16);
                     break;
             }
             canvas.restore();

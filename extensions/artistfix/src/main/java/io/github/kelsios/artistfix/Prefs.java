@@ -6,7 +6,7 @@ import android.content.SharedPreferences;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** The switches in the settings. All of them are on until the user turns them off. */
+/** The switches in the settings. All of them are on until the user turns them off, except the log. */
 final class Prefs {
 
     static final String ENABLED = "enabled";
@@ -15,6 +15,8 @@ final class Prefs {
     static final String AHEAD = "ahead";
     static final String MOBILE = "mobile";
     static final String ONE_PROFILE = "one_profile";
+    /** The detailed log. Not among those that are exported, because it is only for finding a problem here. */
+    static final String LOG = "log";
     private static final String[] ALL = {ENABLED, HINTS, DOT, AHEAD, MOBILE, ONE_PROFILE};
 
     private static final String FILE = "tidal_artist_fix";
@@ -29,7 +31,8 @@ final class Prefs {
 
     static boolean isOn(String key) {
         SharedPreferences stored = prefs;
-        return stored == null || stored.getBoolean(key, true);
+        boolean normally = !LOG.equals(key);
+        return stored == null ? normally : stored.getBoolean(key, normally);
     }
 
     static void set(String key, boolean on) {

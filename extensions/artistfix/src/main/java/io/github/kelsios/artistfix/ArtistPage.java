@@ -72,6 +72,11 @@ public final class ArtistPage {
         return releases(json, ALBUMS, SINGLES, TABS);
     }
 
+    /** What changes when something new comes out: the beginning of every list that begins with the newest. */
+    static List<Map<String, Object>> newest(String json) {
+        return releases(json, ALBUMS, SINGLES, TABS, APPEARS_ON);
+    }
+
     /** Releases in the "popular" tab: a selection only, so just a stopgap. */
     static List<Map<String, Object>> popularReleases(String json) {
         return releases(json, POPULAR);

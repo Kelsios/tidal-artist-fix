@@ -35,7 +35,7 @@ public final class ArtistAlbumMatcher {
         final String genre;
         final String copyright;
 
-        private Release(Map<String, Object> r) {
+        Release(Map<String, Object> r) {
             collectionId = Json.str(r, "collectionId", "");
             artistId = Json.str(r, "artistId", "");
             credit = Json.str(r, "artistName", "");
@@ -46,6 +46,20 @@ public final class ArtistAlbumMatcher {
             date = Json.str(r, "releaseDate", "");
             genre = Json.str(r, "primaryGenreName", "");
             copyright = Json.str(r, "copyright", "");
+        }
+
+        /** The same way Apple writes it, so that it can be read again. */
+        Map<String, Object> toJson() {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("collectionId", collectionId);
+            r.put("artistId", artistId);
+            r.put("artistName", credit);
+            r.put("collectionName", name);
+            r.put("trackCount", tracks);
+            r.put("releaseDate", date);
+            r.put("primaryGenreName", genre);
+            r.put("copyright", copyright);
+            return r;
         }
 
         /** Same title and length; short releases must be from the same year too. */

@@ -241,17 +241,17 @@ final class ArtistSettings {
         int followed = library.artists().size();
         List<View> checks = new ArrayList<>();
         checks.add(toggle(Look.Icon.AHEAD, Prefs.AHEAD, text("Check artists in advance", "Künstler vorab prüfen"),
-                text("Those you follow and those you search for, so their pages are right at once. Also with the screen off while "
-                                + "TIDAL plays music.",
-                        "Gefolgte und die, nach denen du suchst, damit ihre Seiten sofort stimmen. Auch bei ausgeschaltetem "
-                                + "Bildschirm, solange TIDAL Musik spielt.")
+                text("Those you follow and those you search for, so their pages are right at once. Looks for new releases once a "
+                                + "day. Also with the screen off while TIDAL plays music.",
+                        "Gefolgte und die, nach denen du suchst, damit ihre Seiten sofort stimmen. Sucht einmal am Tag nach "
+                                + "Neuem. Auch bei ausgeschaltetem Bildschirm, solange TIDAL Musik spielt.")
                         + (followed == 0 ? "" : " " + text(ArtistFixInterceptor.checkedFollowed() + " of " + followed + " checked.",
                         ArtistFixInterceptor.checkedFollowed() + " von " + followed + " geprüft.")), null));
         checks.add(toggle(Look.Icon.MOBILE, Prefs.MOBILE, text("Also on mobile data", "Auch mit mobilen Daten"),
-                text("On the road, checks in advance what was never checked or has gaps, usually less than 1 MB per artist. "
-                                + "Everything else waits for Wi-Fi. Artists you open are always checked.",
-                        "Prüft unterwegs vorab, was noch nie geprüft wurde oder Lücken hat, meist unter 1 MB pro Künstler. Alles "
-                                + "andere wartet auf WLAN. Geöffnete Künstler werden immer geprüft."), null));
+                text("On the road, checks in advance what was never checked, has gaps or is new, usually less than 1 MB per "
+                                + "artist. Everything else waits for Wi-Fi. Artists you open are always checked.",
+                        "Prüft unterwegs vorab, was noch nie geprüft wurde, Lücken hat oder neu ist, meist unter 1 MB pro "
+                                + "Künstler. Alles andere wartet auf WLAN. Geöffnete Künstler werden immer geprüft."), null));
         LinearLayout again = link(Look.Icon.REFRESH, text("Check all artists again", "Alle Künstler neu prüfen"),
                 text("If something looks wrong. Runs in the background, and your choices stay.",
                         "Falls etwas nicht stimmt. Läuft im Hintergrund, deine Auswahl bleibt erhalten."), " ", () -> checkAgain(book));
@@ -261,6 +261,20 @@ final class ArtistSettings {
                 " ", () -> ArtistPicker.showStorage(activity, ArtistSettings::refresh));
         checks.add(storage);
         group(content, checks);
+
+        header(content, text("If something goes wrong", "Falls etwas schiefgeht"));
+        List<View> problems = new ArrayList<>();
+        problems.add(toggle(Look.Icon.LOG, Prefs.LOG, text("Detailed log", "Ausführliches Protokoll"),
+                text("Writes down what is decided and why. Only needed to find a problem. Android keeps the last lines in memory, "
+                                + "so it does not fill up your storage.",
+                        "Schreibt mit, was entschieden wird und warum. Nur nötig, um ein Problem zu finden. Android behält die "
+                                + "letzten Zeilen im Arbeitsspeicher, der Speicherplatz wird also nicht voll."),
+                () -> Trace.i("The detailed log is on")));
+        problems.add(link(Look.Icon.EXPORT, text("Save log", "Protokoll speichern"),
+                text("As a text file, to send along when you report a problem. It names the artists that were checked.",
+                        "Als Textdatei, um sie bei einem Problem mitzuschicken. Darin stehen die Namen der geprüften Künstler."),
+                "", () -> ArtistFiles.saveLog(activity)));
+        group(content, problems);
         showProgress(valueOf(again), book);
         TextView size = valueOf(storage);
         new Thread(() -> {

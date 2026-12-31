@@ -67,7 +67,14 @@ public final class ArtistBook {
         /** Other profiles that have nothing but this artist's music, and those that also have something else. */
         final Set<String> aliases;
         final Set<String> related;
+        /** When the artist was checked. */
         final long atMs;
+        /** When TIDAL was last asked for anything new, which includes a check. */
+        final long lookedMs;
+        /** There is something new that has not been checked yet. */
+        final boolean news;
+        /** One of the newest releases may still turn out to be somebody else's. */
+        final boolean unsettled;
         final boolean complete;
         /** Another profile has turned out to be the same artist's, and what it has is not included yet. */
         final boolean behind;
@@ -94,6 +101,9 @@ public final class ArtistBook {
             aliases = state == State.MIXED ? Collections.<String>emptySet() : new LinkedHashSet<>(f.aliases);
             related = new LinkedHashSet<>(f.related);
             atMs = f.atMs;
+            lookedMs = f.atMs;
+            news = false;
+            unsettled = f.unsettled;
             complete = f.complete;
             behind = false;
             this.choice = choice;
@@ -101,6 +111,13 @@ public final class ArtistBook {
         }
 
         private Entry(Entry e, long atMs, boolean complete, boolean behind) {
+            this(e, atMs, complete, behind, e.lookedMs, e.news);
+        }
+
+        private Entry(Entry e, long atMs, boolean complete, boolean behind, long lookedMs, boolean news) {
+            this.lookedMs = lookedMs;
+            this.news = news;
+            unsettled = e.unsettled;
             artistId = e.artistId;
             name = e.name;
             state = e.state;
@@ -143,6 +160,9 @@ public final class ArtistBook {
             aliases = strings(m, "aliases", true);
             related = strings(m, "related", true);
             atMs = Json.longVal(m, "at", 0L);
+            lookedMs = Json.longVal(m, "looked", atMs);
+            news = Json.boolVal(m, "news", false);
+            unsettled = Json.boolVal(m, "unsettled", false);
             complete = Json.boolVal(m, "complete", false);
             behind = Json.boolVal(m, "behind", false);
             Set<String> shown = strings(m, "choice", false);
@@ -171,6 +191,9 @@ public final class ArtistBook {
             aliases = e.aliases;
             related = e.related;
             atMs = 0L;
+            lookedMs = 0L;
+            news = false;
+            unsettled = false;
             complete = false;
             behind = e.behind;
             choice = e.choice;
@@ -196,6 +219,9 @@ public final class ArtistBook {
             aliases = Collections.emptySet();
             related = Collections.emptySet();
             atMs = 0L;
+            lookedMs = 0L;
+            news = false;
+            unsettled = false;
             complete = false;
             behind = false;
             choice = kept.choice;
@@ -221,6 +247,9 @@ public final class ArtistBook {
             m.put("aliases", aliases);
             m.put("related", related);
             m.put("at", atMs);
+            m.put("looked", lookedMs);
+            m.put("news", news);
+            m.put("unsettled", unsettled);
             m.put("complete", complete);
             m.put("behind", behind);
             if (choice != null) {
@@ -289,10 +318,11 @@ public final class ArtistBook {
     private static final long HOUR = 60L * 60_000L;
     /** Gaps mostly come from a bad connection, which is soon over. */
     private static final long RETRY_MS = HOUR / 4L;
-    private static final long CORRECTED_MS = 3L * 24L * HOUR;
+    /** New releases are noticed long before, see {@link #isTimeToLook}. This is for whatever else has changed. */
+    private static final long CORRECTED_MS = 14L * 24L * HOUR;
     private static final long FINE_MS = 30L * 24L * HOUR;
-    /** Artists that are checked in advance do not need to be quite as fresh. */
-    private static final long CORRECTED_AHEAD_MS = 14L * 24L * HOUR;
+    /** Once a day until it is clear whose the newest releases are. */
+    private static final long UNSETTLED_MS = 20L * HOUR;
     private static final long RETRY_AHEAD_MS = 6L * HOUR;
     private static final long FORGET_MS = 120L * 24L * HOUR;
     private static final String ZIPPED = ".gz";
@@ -365,12 +395,12 @@ public final class ArtistBook {
 
     /** True when it is time to (re)check an artist that is being opened. */
     boolean isDue(String artistId, long nowMs) {
-        return isOlderThan(artistId, nowMs, RETRY_MS, CORRECTED_MS);
+        return isOlderThan(artistId, nowMs, RETRY_MS);
     }
 
     /** The same for an artist that is not open. */
     boolean isDueAhead(String artistId, long nowMs) {
-        return isOlderThan(artistId, nowMs, RETRY_AHEAD_MS, CORRECTED_AHEAD_MS);
+        return isOlderThan(artistId, nowMs, RETRY_AHEAD_MS);
     }
 
     /**
@@ -379,13 +409,56 @@ public final class ArtistBook {
      */
     boolean isUnfinished(String artistId) {
         Entry entry = entry(artistId);
-        return entry == null || !entry.complete || entry.behind;
+        return entry == null || !entry.complete || entry.behind || entry.news;
     }
 
-    private boolean isOlderThan(String artistId, long nowMs, long retryMs, long correctedMs) {
+    private boolean isOlderThan(String artistId, long nowMs, long retryMs) {
         Entry entry = entry(artistId);
-        return entry == null || age(nowMs, entry.atMs)
-                >= (!entry.complete ? retryMs : entry.state == State.CORRECTED ? correctedMs : FINE_MS);
+        return entry == null || age(nowMs, entry.atMs) >= (!entry.complete ? retryMs : freshMs(entry));
+    }
+
+    private static long freshMs(Entry entry) {
+        return entry.unsettled ? UNSETTLED_MS : entry.state == State.CORRECTED ? CORRECTED_MS : FINE_MS;
+    }
+
+    /** Whether to ask TIDAL if there is anything new for an artist whose result is still good otherwise. */
+    boolean isTimeToLook(String artistId, long nowMs, long everyMs) {
+        Entry entry = entry(artistId);
+        return entry != null && age(nowMs, Math.max(entry.atMs, entry.lookedMs)) >= everyMs;
+    }
+
+    /**
+     * To be told after such a look.
+     *
+     * @param news true to have the artist checked as soon as possible
+     */
+    synchronized void looked(String artistId, boolean news, long nowMs) {
+        Entry entry = entry(artistId);
+        if (entry != null) {
+            entries.put(artistId, new Entry(entry, news ? 0L : entry.atMs, entry.complete, entry.behind, nowMs, news || entry.news));
+            save();
+        }
+    }
+
+    /** What the last check left behind for the next one, or null. */
+    ArtistMemory memory(String artistId) {
+        try {
+            return ArtistMemory.fromJson(read(memoryOf(artistId)));
+        } catch (IOException | RuntimeException missingOrDamaged) {
+            return null;
+        }
+    }
+
+    void remember(String artistId, ArtistMemory memory) {
+        write(memoryOf(artistId), memory.toJson());
+    }
+
+    /** From now on everything is looked up again. */
+    synchronized void forgetMemories() {
+        load();
+        for (Entry e : entries.values()) {
+            memoryOf(e.artistId).delete();
+        }
     }
 
     static long age(long nowMs, long thenMs) {
@@ -405,8 +478,7 @@ public final class ArtistBook {
                 && (before.atMs == 0L || age(finding.atMs, before.atMs) < 2L * FINE_MS)) {
             // A result with gaps must not replace a good one. Ask again later.
             if (before.atMs != 0L) {
-                long fresh = before.state == State.CORRECTED ? CORRECTED_MS : FINE_MS;
-                entries.put(before.artistId, new Entry(before, finding.atMs - fresh + RETRY_MS, true, before.behind));
+                entries.put(before.artistId, new Entry(before, finding.atMs - freshMs(before) + RETRY_MS, true, before.behind));
                 save();
             }
             return false;
@@ -415,7 +487,9 @@ public final class ArtistBook {
         Entry after = entries.get(finding.artistId);
         return after.state != (before == null ? State.FINE : before.state)
                 || before != null && (after.hidden != before.hidden || after.added != before.added
-                || after.songs != before.songs);
+                || after.songs != before.songs
+                // A page without a clear owner only shows what is known to be the artist's.
+                || finding.mixed && after.own != before.own);
     }
 
     /**
@@ -734,7 +808,7 @@ public final class ArtistBook {
         load();
         Map<String, Long> out = new LinkedHashMap<>();
         for (Entry e : entries.values()) {
-            long bytes = fileOf(e.artistId).length() + oldFileOf(e.artistId).length();
+            long bytes = fileOf(e.artistId).length() + oldFileOf(e.artistId).length() + memoryOf(e.artistId).length();
             if (bytes > 0L) {
                 out.merge(e.name, bytes, Long::sum);
             }
@@ -922,6 +996,10 @@ public final class ArtistBook {
         return new File(dir, artistId + ".json" + ZIPPED);
     }
 
+    private File memoryOf(String artistId) {
+        return new File(dir, artistId + ".known.json" + ZIPPED);
+    }
+
     /** Older versions did not compress. */
     private File oldFileOf(String artistId) {
         return new File(dir, artistId + ".json");
@@ -962,6 +1040,7 @@ public final class ArtistBook {
                 entries.remove(e.artistId);
                 fileOf(e.artistId).delete();
                 oldFileOf(e.artistId).delete();
+                memoryOf(e.artistId).delete();
                 any = true;
             }
         }
