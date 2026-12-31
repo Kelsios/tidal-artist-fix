@@ -1,0 +1,7 @@
+{
+  "created_at": "2026-12-31T19:49:00",
+  "description": "The first version of its own. Until now this was part of a fork of MaterialTidal.\n\n- **Works on its own.** One patch for the plain TIDAL app, or together with MaterialTidal and other patches.\n- **Its own settings** in TIDAL under *Settings → Artist Fix*.\n- **Export and import** of your choices and switches, to keep them or to take them to another phone.\n- **Takes over** results and choices from the fork when the app first starts.\n- Fixed: after a choice for one artist, the page of another artist of the same name could be handed over to the first one, although it clearly belongs to somebody else.\n- Fixed: a few songs of a namesake stayed on the page when Apple has many releases of that namesake.\n- Fixed: when the connection was lost during checks in the background, artists were stored as incomplete and had to be checked again.",
+  "download_url": "https://github.com/Kelsios/tidal-artist-fix/releases/download/v1.0.0/tidal-artist-fix-1.0.0.mpp",
+  "signature_download_url": "",
+  "version": "1.0.0"
+}
