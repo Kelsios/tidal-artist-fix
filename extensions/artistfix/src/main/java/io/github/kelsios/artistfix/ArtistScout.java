@@ -6,7 +6,6 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.PowerManager;
 import android.os.Process;
-import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,7 +26,6 @@ import java.util.concurrent.TimeUnit;
  */
 final class ArtistScout {
 
-    private static final String TAG = "TidalArtistFix";
     private static final long START_S = 25L;
     private static final long NEXT_S = 2L;
     /** How many are checked together. */
@@ -48,6 +46,10 @@ final class ArtistScout {
     private ScheduledFuture<?> next;
     /** The user asked for it while a check was running. */
     private volatile boolean again;
+    /** There are other artists to check than before. */
+    private volatile boolean woken;
+    /** When the followed artists could not be read. */
+    private long unreadAtMs;
     private int checkedOnMobile;
     private final ScheduledExecutorService thread = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(() -> {
@@ -75,6 +77,12 @@ final class ArtistScout {
                 : isAllowed(false) ? ArtistFixInterceptor.Recheck.NOW : ArtistFixInterceptor.Recheck.LATER;
     }
 
+    /** To be called when other artists are followed than before. */
+    void wake() {
+        woken = true;
+        plan(0L);
+    }
+
     private synchronized void plan(long seconds) {
         if (next != null) {
             next.cancel(false);
@@ -89,6 +97,7 @@ final class ArtistScout {
 
     private void step() {
         long seconds = NOT_NOW_S;
+        woken = false;
         if (again) {
             again = false;
             failed.clear();
@@ -99,24 +108,21 @@ final class ArtistScout {
             }
         } catch (Throwable t) {
             seconds = ALL_DONE_S;
-            Log.w(TAG, "Checking followed artists stopped for now", t);
+            Trace.w("Checking followed artists stopped for now", t);
         }
-        plan(again ? 0L : seconds);
+        plan(again || woken ? 0L : seconds);
     }
 
     /** @return seconds until the next step */
     private long work() throws InterruptedException {
         long now = System.currentTimeMillis();
         ArtistLibrary library = ArtistFixInterceptor.library();
-        // Two small calls a day, also without Wi-Fi: the account's country and the lists of IDs.
-        if (library.isDue(now)) {
-            boolean read = library.refresh(fix.newLoader(true), now);
-            List<String> artists = library.artists();
-            Trace.i(read ? "Following " + artists.size() + " artists, " + checked(artists) + " of them checked"
-                    : "The list of followed artists could not be read");
-            if (!read) {
-                return NOT_NOW_S * 10;
-            }
+        // Also without Wi-Fi: the account's country and the lists of IDs.
+        if (library.isDue(now) && ArtistBook.age(now, unreadAtMs) >= NOT_NOW_S * 10_000L) {
+            unreadAtMs = fix.readLibrary(true) ? 0L : now;
+        }
+        if (library.country().isEmpty()) {
+            return NOT_NOW_S;
         }
         boolean everything = isAllowed(false);
         if (!everything && (!isAllowed(true) || checkedOnMobile >= MOST_ON_MOBILE)) {

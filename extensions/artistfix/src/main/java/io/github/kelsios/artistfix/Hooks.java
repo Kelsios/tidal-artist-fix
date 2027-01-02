@@ -2,8 +2,8 @@ package io.github.kelsios.artistfix;
 
 import android.app.Activity;
 import android.app.Application;
-import android.util.Log;
 
+import java.io.File;
 import java.util.List;
 
 import okhttp3.OkHttpClient;
@@ -16,7 +16,6 @@ import okhttp3.OkHttpClient;
 @SuppressWarnings("unused")
 public final class Hooks {
 
-    private static final String TAG = "TidalArtistFix";
     private static final String OFFLINE_MODE = ".SettingsItemOfflineMode";
     private static final String MATERIAL_TIDAL = "dev.materialtidal.";
 
@@ -29,15 +28,16 @@ public final class Hooks {
     /** At the beginning of {@code App.onCreate()}. */
     public static void onAppCreate(Application app) {
         try {
+            Trace.init(new File(app.getFilesDir(), "tidal-artist-fix-log"));
             if (OldVersion.isInstalled()) {
                 off = true;
-                Log.w(TAG, "Does nothing, because the MaterialTidal fork with the same fix is installed, too");
+                Trace.w("Does nothing, because the MaterialTidal fork with the same fix is installed, too");
                 return;
             }
             Prefs.init(app);
             ArtistFixInterceptor.onAppCreate(app);
         } catch (Throwable t) {
-            Log.e(TAG, "Could not start", t);
+            Trace.w("Could not start", t);
         }
     }
 
@@ -51,7 +51,7 @@ public final class Hooks {
                 ArtistFixInterceptor.attach(builder);
             }
         } catch (Throwable t) {
-            Log.e(TAG, "Could not attach", t);
+            Trace.w("Could not attach", t);
         }
     }
 
@@ -62,7 +62,7 @@ public final class Hooks {
                 addRow(items);
             }
         } catch (Throwable t) {
-            Log.e(TAG, "Could not add the settings", t);
+            Trace.w("Could not add the settings", t);
         }
     }
 

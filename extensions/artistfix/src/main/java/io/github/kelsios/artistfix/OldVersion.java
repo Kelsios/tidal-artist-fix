@@ -2,7 +2,6 @@ package io.github.kelsios.artistfix;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.util.Log;
 
 import java.io.File;
 import java.io.IOException;
@@ -13,7 +12,6 @@ import java.io.IOException;
  */
 final class OldVersion {
 
-    private static final String TAG = "TidalArtistFix";
     private static final String DIR = "materialtidal-artistfix";
     private static final String PREFS = "materialtidal_patch_settings";
     private static final String[][] SWITCHES = {
@@ -52,9 +50,9 @@ final class OldVersion {
                     Prefs.set(names[1], switches.getBoolean(names[0], true));
                 }
             }
-            Log.i(TAG, "Took over the results and choices of the version in the MaterialTidal fork");
+            Trace.always("Took over the results and choices of the version in the MaterialTidal fork");
         } catch (IOException | RuntimeException e) {
-            Log.w(TAG, "Could not take over what the old version stored", e);
+            Trace.w("Could not take over what the old version stored", e);
         }
     }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- Fixed: *Save log* could save an empty log, because Android no longer had the lines. The log is now kept in a file of its own, 1 MB at most, and also survives a restart of the app. Its size is shown next to *Save log*, and *Delete everything* deletes it as well.
+- Fixed: the list of artists you follow was only read once a day. It is now read again right after you follow or unfollow somebody, when the app starts, when you come back to it after an hour, and when you open the settings of Artist Fix. Artists you have just followed are checked right away, and the number in the settings counts up while you watch.
+- Fixed: after *Delete everything*, it could take hours until the artists you follow were known again.
+
 ## 1.1.1
 
 - Fixed: two different artists of the same name could be listed as one in the search if both have an album of the same title. Track count and date now tell them apart, and if that is not enough, both stay in the list. What earlier versions had noted for the search is looked up again.

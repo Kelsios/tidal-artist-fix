@@ -1,7 +1,5 @@
 package io.github.kelsios.artistfix;
 
-import android.util.Log;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -148,7 +146,7 @@ final class AppleCalls {
     /** Why a lookup failed. */
     private static void note(String url, String reason, long startMs) {
         String asked = url.substring(url.indexOf('?') + 1).replaceAll("&.*", "");
-        Log.w("TidalArtistFix", "Apple: " + reason + " after " + (System.currentTimeMillis() - startMs) + " ms for "
+        Trace.w("Apple: " + reason + " after " + (System.currentTimeMillis() - startMs) + " ms for "
                 + asked.split(",").length + " x " + asked.replaceAll("=.*", "")
                 + (url.contains(AppleBatch.SONGS) ? " with songs" : ""));
     }

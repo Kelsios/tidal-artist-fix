@@ -309,6 +309,7 @@ private class Finder(classesDir: File) {
 
     fun book(dir: File) = make("ArtistBook", dir)
     fun library(file: File) = make("ArtistLibrary", file)
+    fun log(dir: File, mostBytes: Int) = make("LogFile", dir, mostBytes)
 
     @Suppress("UNCHECKED_CAST")
     private fun titles(o: Any?) = (o as List<Map<String, Any?>>).map { (it["data"] as Map<String, Any?>)["title"] as String }.toSet()
@@ -1033,6 +1034,7 @@ internal fun verifyFinder(classesDir: File) {
         },
         "new releases are noticed, wherever TIDAL files them" to { testNews(f) },
         "what is remembered, and for how long" to { testMemory(f) },
+        "the log keeps the last lines" to { testLog(f) },
         "two artists of one name with albums of one name" to { testSameTitles(f) },
         "what the user chooses while a check is running stays" to { testOvertaken(f) },
         "a page is loaded again when it shows something else" to { testLooks(f) },
@@ -1916,6 +1918,34 @@ private fun testEmpty(f: Finder) {
     }
 }
 
+private fun testLog(f: Finder) {
+    val dir = File(Files.createTempDirectory("log").toFile(), "log")
+    try {
+        fun saved(log: Any) = java.io.ByteArrayOutputStream().also { f.call(log, "copyTo", it) }.toString("UTF-8")
+        val log = f.log(dir, 1000)
+        check(saved(log) == "" && f.call(log, "bytes") == 0L && !dir.exists())
+        f.call(log, "add", NOW, "7 I Künstler Λ\nsecond line")
+        val first = saved(log)
+        check(Regex("[0-9-]{5} [0-9:]{8}[.][0-9]{3} 7 I Künstler Λ\nsecond line\n").matches(first)) { first }
+        check(f.call(log, "bytes") == first.toByteArray().size.toLong())
+        // It goes on after the app was started again.
+        val again = f.log(dir, 1000)
+        for (i in 1..200) f.call(again, "add", NOW + i, "line $i")
+        val lines = saved(again).lines().dropLast(1).map { it.substringAfterLast(' ').toInt() }
+        check(lines.last() == 200 && lines == (lines.first()..200).toList()) { "$lines" }
+        check(f.call(again, "bytes") as Long in 1001L..2000L && dir.list()!!.size == 2) { "the last lines, in order, and never more than that" }
+        // Several threads at once.
+        val busy = f.log(dir, 100_000)
+        (1..8).map { t -> Thread { for (i in 1..50) f.call(busy, "add", NOW, "t$t $i") }.apply { start() } }.forEach { it.join() }
+        val all = saved(busy).lines()
+        for (t in 1..8) check(all.filter { " t$t " in it }.map { it.substringAfterLast(' ').toInt() } == (1..50).toList())
+        f.call(busy, "clear")
+        check(saved(busy) == "" && f.call(busy, "bytes") == 0L)
+    } finally {
+        dir.parentFile.deleteRecursively()
+    }
+}
+
 private fun testStorage(f: Finder) {
     val dir = Files.createTempDirectory("storage").toFile()
     try {
@@ -2180,12 +2210,26 @@ private fun testLibrary(f: Finder) {
         calls.clear()
         check(refresh(library, tidal("sessions" to session, "favorites/ids" to """{"TRACK":["5","6"],"ARTIST":["84245778",12],"ALBUM":[7],"PLAYLIST":["a-b"]}"""), NOW))
         check(calls == listOf("https://api.tidal.com/v1/sessions", "https://api.tidal.com/v1/users/42/favorites/ids?countryCode=GR")) { "$calls" }
+        // What another device has changed in the meantime is seen once the app is started.
         val again = f.library(file).also { f.call(it, "load") }
+        check(f.call(again, "isDue", NOW) == true && f.call(again, "isOlderThan", NOW + 2, 3L) == false && f.call(again, "isOlderThan", NOW + 3, 3L) == true)
+        check(refresh(again, tidal("sessions" to session, "favorites/ids" to """{"TRACK":["5","6"],"ARTIST":["84245778",12],"ALBUM":[7]}"""), NOW) && f.call(again, "isChanged") == false)
         for (l in listOf(library, again)) {
             check(f.call(l, "artists") == listOf("84245778", "12") && f.call(l, "country") == "gr" && f.call(l, "isDue", NOW + DAY / 2) == false && f.call(l, "isDue", NOW + DAY) == true)
         }
         val saved = f.call(again, "saved")!!
         check(f.get(saved, "albums") == setOf("7") && f.get(saved, "tracks") == setOf("5", "6"))
+
+        // Somebody else is followed now.
+        f.call(again, "outdate")
+        check(f.call(again, "isDue", NOW) == true && !refresh(again, tidal("sessions" to session), NOW) && f.call(again, "isDue", NOW) == true && f.call(again, "isChanged") == false)
+        check(refresh(again, tidal("sessions" to session, "favorites/ids" to """{"ARTIST":["84245778",12,13]}"""), NOW))
+        check(f.call(again, "artists") == listOf("84245778", "12", "13") && f.call(again, "isChanged") == true && f.call(again, "isDue", NOW) == false)
+        // And what changes while it is being read may not be in the answer.
+        check(refresh(again, Function { url -> if ("ids" in url) f.call(again, "outdate"); tidal("sessions" to session, "favorites/ids" to """{"ARTIST":["84245778",12,13]}""").apply(url) }, NOW))
+        check(f.call(again, "isDue", NOW) == true)
+        f.call(again, "clear")
+        check(f.call(again, "isDue", NOW) == true && (f.call(again, "artists") as List<*>).isEmpty() && !file.exists())
 
         // Without the short list: page by page.
         fun page(from: Int, n: Int) = """{"totalNumberOfItems":130,"items":[${(from until from + n).joinToString(",") { """{"created":"x","item":{"id":${1000 + it},"name":"A"}}""" }}]}"""

@@ -9,7 +9,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.util.Log;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
@@ -86,7 +85,7 @@ public final class ArtistFiles extends Fragment {
         } catch (ActivityNotFoundException noDialog) {
             tell(activity, Look.text("This device has no file dialog", "Dieses Gerät hat keinen Dateidialog"));
         } catch (RuntimeException e) {
-            Log.w(TAG, "Could not ask for a file", e);
+            Trace.w("Could not ask for a file", e);
         }
     }
 
@@ -111,7 +110,7 @@ public final class ArtistFiles extends Fragment {
             } catch (IllegalArgumentException wrong) {
                 message = Look.text("This is not a file with artist choices", "Das ist keine Datei mit einer Künstlerauswahl");
             } catch (Exception e) {
-                Log.w(TAG, "Could not use the file", e);
+                Trace.w("Could not use the file", e);
                 message = Look.text("The file could not be read or written", "Die Datei konnte nicht gelesen oder geschrieben werden");
             }
             tell(app, message);
@@ -138,10 +137,7 @@ public final class ArtistFiles extends Fragment {
                 "Deine Auswahl für " + choices.size() + " Künstler ist gespeichert");
     }
 
-    /**
-     * Android keeps the log, not this patch, and lets every app read what the app itself has written there. What
-     * is saved with it is what one needs to know to make sense of it.
-     */
+    /** What is saved in front of the log is what one needs to know to make sense of it. */
     private static String writeLog(Context context, Uri file) throws IOException {
         String app = "";
         try {
@@ -151,19 +147,12 @@ public final class ArtistFiles extends Fragment {
         }
         String about = "TIDAL " + app + ", Android " + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL
                 + "\nSwitches: " + Prefs.all() + ", detailed log " + (Trace.isOn() ? "on" : "off") + "\n\n";
-        Process logcat = new ProcessBuilder("logcat", "-d", "-v", "threadtime", "-s", TAG).redirectErrorStream(true).start();
-        try (InputStream in = logcat.getInputStream();
-             OutputStream out = context.getContentResolver().openOutputStream(file, "wt")) {
+        try (OutputStream out = context.getContentResolver().openOutputStream(file, "wt")) {
             if (out == null) {
                 throw new IOException("No file");
             }
             out.write(about.getBytes(StandardCharsets.UTF_8));
-            byte[] part = new byte[16 * 1024];
-            for (int n = in.read(part); n >= 0; n = in.read(part)) {
-                out.write(part, 0, n);
-            }
-        } finally {
-            logcat.destroy();
+            Trace.save(out);
         }
         return Trace.isOn() ? Look.text("Log saved", "Protokoll gespeichert")
                 : Look.text("Log saved. It only has problems in it, because the detailed log is off.",

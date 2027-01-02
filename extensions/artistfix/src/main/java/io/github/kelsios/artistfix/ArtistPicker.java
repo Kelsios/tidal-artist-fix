@@ -13,7 +13,6 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -55,7 +54,6 @@ import static io.github.kelsios.artistfix.Look.wrapRipple;
  */
 public final class ArtistPicker {
 
-    private static final String TAG = "TidalArtistFix";
     private static final long BAR_MS = 9_000L;
     private static final int COVERS = 3;
     private static final int TITLES = 4;
@@ -122,7 +120,7 @@ public final class ArtistPicker {
                     showBar(activity, message, action, onAction);
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "Could not show the hint", t);
+                Trace.w("Could not show the hint", t);
             }
         });
     }
@@ -202,7 +200,7 @@ public final class ArtistPicker {
                     }
                     showPicker(activity, book, finding, onChanged);
                 } catch (Throwable t) {
-                    Log.w(TAG, "Could not show the picker", t);
+                    Trace.w("Could not show the picker", t);
                 }
             });
         });
@@ -276,8 +274,8 @@ public final class ArtistPicker {
                 {text("Delete results", "Ergebnisse löschen"),
                         text("Keeps what you chose for artists and releases", "Deine Auswahl bleibt erhalten")},
                 {text("Delete everything", "Alles löschen"),
-                        text("Also your choices. This cannot be undone.",
-                                "Auch deine Auswahl. Das lässt sich nicht rückgängig machen.")},
+                        text("Also your choices and the log. This cannot be undone.",
+                                "Auch deine Auswahl und das Protokoll. Das lässt sich nicht rückgängig machen.")},
         };
         for (int i = 0; i < options.length; i++) {
             boolean everything = i == 1;

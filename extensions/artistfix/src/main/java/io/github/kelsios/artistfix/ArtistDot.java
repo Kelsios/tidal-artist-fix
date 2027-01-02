@@ -10,7 +10,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -52,7 +51,6 @@ public final class ArtistDot extends Drawable
         }
     }
 
-    private static final String TAG = "TidalArtistFix";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final float SIZE_DP = 18f;
     /** Between the middle of the dot and the name. */
@@ -164,7 +162,7 @@ public final class ArtistDot extends Drawable
                 dot.set(state);
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Could not show the dot", t);
+            Trace.w("Could not show the dot", t);
         }
     }
 
@@ -221,11 +219,11 @@ public final class ArtistDot extends Drawable
                 follow(view);
             } catch (ComposeText.NotSupported e) {
                 notSupported = true;
-                Log.w(TAG, "No dot, because this version of TIDAL is built differently: " + e.getMessage());
+                Trace.w("No dot, because this version of TIDAL is built differently: " + e.getMessage());
                 MAIN.post(() -> set(null));
             } catch (Throwable t) {
                 notSupported = true;
-                Log.w(TAG, "No dot", t);
+                Trace.w("No dot", t);
                 MAIN.post(() -> set(null));
             }
         }

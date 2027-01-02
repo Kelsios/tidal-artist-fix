@@ -12,7 +12,6 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -42,7 +41,6 @@ import static io.github.kelsios.artistfix.Look.wrapRipple;
 /** The settings of this patch: a screen of its own that opens from TIDAL's settings. */
 final class ArtistSettings {
 
-    private static final String TAG = "TidalArtistFix";
     /** More rows at once would make typing slow. */
     private static final int MOST_ARTISTS = 60;
     private static final long PROGRESS_MS = 1000L;
@@ -68,8 +66,9 @@ final class ArtistSettings {
             shown = new WeakReference<>(settings);
             settings.fill();
             settings.dialog.show();
+            ArtistFixInterceptor.onSettingsShown();
         } catch (RuntimeException e) {
-            Log.w(TAG, "Could not open the settings", e);
+            Trace.w("Could not open the settings", e);
         }
     }
 
@@ -238,15 +237,10 @@ final class ArtistSettings {
         group(content, pages);
 
         header(content, text("Checks", "Prüfungen"));
-        int followed = library.artists().size();
         List<View> checks = new ArrayList<>();
-        checks.add(toggle(Look.Icon.AHEAD, Prefs.AHEAD, text("Check artists in advance", "Künstler vorab prüfen"),
-                text("Those you follow and those you search for, so their pages are right at once. Looks for new releases once a "
-                                + "day. Also with the screen off while TIDAL plays music.",
-                        "Gefolgte und die, nach denen du suchst, damit ihre Seiten sofort stimmen. Sucht einmal am Tag nach "
-                                + "Neuem. Auch bei ausgeschaltetem Bildschirm, solange TIDAL Musik spielt.")
-                        + (followed == 0 ? "" : " " + text(ArtistFixInterceptor.checkedFollowed() + " of " + followed + " checked.",
-                        ArtistFixInterceptor.checkedFollowed() + " von " + followed + " geprüft.")), null));
+        LinearLayout ahead = toggle(Look.Icon.AHEAD, Prefs.AHEAD, text("Check artists in advance", "Künstler vorab prüfen"),
+                aheadText(library), null);
+        checks.add(ahead);
         checks.add(toggle(Look.Icon.MOBILE, Prefs.MOBILE, text("Also on mobile data", "Auch mit mobilen Daten"),
                 text("On the road, checks in advance what was never checked, has gaps or is new, usually less than 1 MB per "
                                 + "artist. Everything else waits for Wi-Fi. Artists you open are always checked.",
@@ -265,17 +259,17 @@ final class ArtistSettings {
         header(content, text("If something goes wrong", "Falls etwas schiefgeht"));
         List<View> problems = new ArrayList<>();
         problems.add(toggle(Look.Icon.LOG, Prefs.LOG, text("Detailed log", "Ausführliches Protokoll"),
-                text("Writes down what is decided and why. Only needed to find a problem. Android keeps the last lines in memory, "
-                                + "so it does not fill up your storage.",
-                        "Schreibt mit, was entschieden wird und warum. Nur nötig, um ein Problem zu finden. Android behält die "
-                                + "letzten Zeilen im Arbeitsspeicher, der Speicherplatz wird also nicht voll."),
+                text("Writes down what is decided and why. Only needed to find a problem. Keeps the latest part, 1 MB at most.",
+                        "Schreibt mit, was entschieden wird und warum. Nur nötig, um ein Problem zu finden. Behält das Neueste, "
+                                + "höchstens 1 MB."),
                 () -> Trace.i("The detailed log is on")));
-        problems.add(link(Look.Icon.EXPORT, text("Save log", "Protokoll speichern"),
+        LinearLayout log = link(Look.Icon.EXPORT, text("Save log", "Protokoll speichern"),
                 text("As a text file, to send along when you report a problem. It names the artists that were checked.",
                         "Als Textdatei, um sie bei einem Problem mitzuschicken. Darin stehen die Namen der geprüften Künstler."),
-                "", () -> ArtistFiles.saveLog(activity)));
+                "", () -> ArtistFiles.saveLog(activity));
+        problems.add(log);
         group(content, problems);
-        showProgress(valueOf(again), book);
+        showProgress(valueOf(again), book, detailsOf(ahead), library, valueOf(log));
         TextView size = valueOf(storage);
         new Thread(() -> {
             String used = ArtistFixInterceptor.sizeText(ArtistFixInterceptor.storedBytes());
@@ -304,14 +298,33 @@ final class ArtistSettings {
     }
 
     /** Counts up while the page is open: "12/40". */
-    private void showProgress(TextView value, ArtistBook book) {
+    private void showProgress(TextView value, ArtistBook book, TextView ahead, ArtistLibrary library, TextView log) {
         int total = book.size();
         value.setText((total - ArtistFixInterceptor.toCheckAgain().size()) + "/" + total);
+        update(ahead, aheadText(library));
+        long bytes = Trace.bytes();
+        update(log, bytes == 0L ? "" : ArtistFixInterceptor.sizeText(bytes));
         value.postDelayed(() -> {
             if (value.isAttachedToWindow()) {
-                showProgress(value, book);
+                showProgress(value, book, ahead, library, log);
             }
         }, PROGRESS_MS);
+    }
+
+    private static void update(TextView view, String words) {
+        if (!words.contentEquals(view.getText())) {
+            view.setText(words);
+        }
+    }
+
+    private static String aheadText(ArtistLibrary library) {
+        int followed = library.artists().size();
+        int checked = ArtistFixInterceptor.checkedFollowed();
+        return text("Those you follow and those you search for, so their pages are right at once. Looks for new releases once a "
+                        + "day. Also with the screen off while TIDAL plays music.",
+                "Gefolgte und die, nach denen du suchst, damit ihre Seiten sofort stimmen. Sucht einmal am Tag nach "
+                        + "Neuem. Auch bei ausgeschaltetem Bildschirm, solange TIDAL Musik spielt.")
+                + (followed == 0 ? "" : " " + text(checked + " of " + followed + " checked.", checked + " von " + followed + " geprüft."));
     }
 
     private View legend() {
@@ -495,7 +508,12 @@ final class ArtistSettings {
         return (TextView) link.getChildAt(2);
     }
 
-    private View toggle(Look.Icon icon, String key, String words, String details, Runnable onChanged) {
+    /** The smaller text below the words of a row. */
+    private static TextView detailsOf(LinearLayout row) {
+        return (TextView) ((LinearLayout) row.getChildAt(1)).getChildAt(1);
+    }
+
+    private LinearLayout toggle(Look.Icon icon, String key, String words, String details, Runnable onChanged) {
         LinearLayout row = row(icon, words, details);
         Look.Switch view = new Look.Switch(content.getContext(), palette, density, Prefs.isOn(key));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(density, 52f), dp(density, 32f));

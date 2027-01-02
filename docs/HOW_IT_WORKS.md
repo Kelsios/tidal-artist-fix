@@ -4,6 +4,7 @@
 
 - Pages open at normal speed. An artist that was never checked is checked right after the page has loaded, and the page refreshes itself if something changes. Results are stored on the device, so the next time the page is right at once.
 - Artists you follow are checked in advance, and so is one that was never checked when you type the whole name into the search. The screen can be off while TIDAL plays music.
+- Whom you follow is read from TIDAL when the app starts, when you come back to it after an hour, when you open the settings of Artist Fix, and a few seconds after you have followed or unfollowed somebody. That takes two small calls.
 - Apple allows about 20 lookups a minute, which is what limits the speed. Eight artists at a time therefore share their lookups in advance. An artist you open goes first.
 - Artists you open are checked on any connection. In advance, mobile data is only used for what was never checked, has gaps or is new, for at most 24 followed artists each time the app is started. With battery saver, data saver or roaming, nothing is checked in advance.
 - If TIDAL or Apple cannot be reached, TIDAL's own page is shown.
@@ -75,7 +76,7 @@ If the old fork of MaterialTidal is patched into the same app, this version does
 
 The detailed log shows what was decided and why. It is off unless you turn it on in the settings, and then the long parts of it are not even put together. Problems are always logged, but there are hardly any.
 
-Android keeps it, in memory and only the last lines of it, so it does not add up over time. *Save log* in the settings writes to a file what is there. With a computer you can also follow it live:
+It is kept on the device in two files that take turns, 1 MB at most, so it does not add up over time. *Save log* in the settings saves what is there, and *Delete everything* under *Storage* deletes it. With a computer you can also follow it live:
 
 ```sh
 adb logcat -s TidalArtistFix

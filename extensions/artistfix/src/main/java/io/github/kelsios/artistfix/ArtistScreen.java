@@ -6,7 +6,6 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -42,7 +41,6 @@ import java.util.regex.Pattern;
  */
 final class ArtistScreen {
 
-    private static final String TAG = "TidalArtistFix";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final long PAUSE_MS = 40L;
     /** A page that loads again starts doing so at once. */
@@ -82,6 +80,7 @@ final class ArtistScreen {
             @Override
             public void onActivityResumed(Activity activity) {
                 current = new WeakReference<>(activity);
+                ArtistFixInterceptor.onShown();
             }
 
             @Override
@@ -128,7 +127,7 @@ final class ArtistScreen {
             try {
                 pageCache().invoke(null, artistId, false);
             } catch (ReflectiveOperationException | RuntimeException e) {
-                Log.w(TAG, "The cache of MaterialTidal keeps the page for a while", e);
+                Trace.w("The cache of MaterialTidal keeps the page for a while", e);
             }
         }
     }
@@ -230,7 +229,7 @@ final class ArtistScreen {
                     }
                 });
             } catch (Throwable t) {
-                Log.w(TAG, "Could not refresh the page", t);
+                Trace.w("Could not refresh the page", t);
                 onOutcome.run(Outcome.FAILED);
             }
         });
@@ -248,7 +247,7 @@ final class ArtistScreen {
             try {
                 limit(manager, page, Lifecycle.State.RESUMED);
             } catch (Throwable t) {
-                Log.w(TAG, "Could not resume the page", t);
+                Trace.w("Could not resume the page", t);
             }
             look(kind, artistId, down, start, waitMs, onChecked);
         }, PAUSE_MS);

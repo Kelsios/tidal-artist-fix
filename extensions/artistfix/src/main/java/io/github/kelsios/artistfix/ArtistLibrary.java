@@ -37,6 +37,9 @@ public final class ArtistLibrary {
     private volatile List<String> artists = Collections.emptyList();
     private volatile String country = "";
     private volatile long atMs;
+    /** True until it has been read since the app was started, and after the user has changed something. */
+    private volatile boolean outdated = true;
+    private volatile boolean changed;
 
     ArtistLibrary(File file) {
         this.file = file;
@@ -53,7 +56,21 @@ public final class ArtistLibrary {
     }
 
     boolean isDue(long nowMs) {
-        return ArtistBook.age(nowMs, atMs) >= FRESH_MS;
+        return outdated || isOlderThan(nowMs, FRESH_MS);
+    }
+
+    boolean isOlderThan(long nowMs, long ms) {
+        return ArtistBook.age(nowMs, atMs) >= ms;
+    }
+
+    /** True when the last reading found other artists than the one before. */
+    boolean isChanged() {
+        return changed;
+    }
+
+    /** To be called when something was added to the library or removed from it. */
+    void outdate() {
+        outdated = true;
     }
 
     void load() {
@@ -67,11 +84,11 @@ public final class ArtistLibrary {
         }
     }
 
-    /** Read from TIDAL again before long. */
     void clear() {
         file.delete();
         artists = Collections.emptyList();
         atMs = 0L;
+        outdated = true;
     }
 
     /** Read from storage each time, because it can be long and is hardly ever needed. */
@@ -85,7 +102,17 @@ public final class ArtistLibrary {
     }
 
     /** @return false when TIDAL could not be read; what was known before stays */
-    boolean refresh(Function<String, String> tidalGet, long nowMs) {
+    synchronized boolean refresh(Function<String, String> tidalGet, long nowMs) {
+        // Whatever changes from now on may not be in the answer.
+        outdated = false;
+        Set<String> before = new HashSet<>(artists);
+        boolean read = read(tidalGet, nowMs);
+        changed = !before.equals(new HashSet<>(artists));
+        outdated |= !read;
+        return read;
+    }
+
+    private boolean read(Function<String, String> tidalGet, long nowMs) {
         try {
             Map<String, Object> session = Json.parseObject(tidalGet.apply(API + "sessions"));
             String user = Json.str(session, "userId", "");
