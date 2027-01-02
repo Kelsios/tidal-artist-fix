@@ -1,7 +1,7 @@
 {
-  "created_at": "2027-01-02T09:37:05",
-  "description": "- Fixed: two different artists of the same name could be listed as one in the search if both have an album of the same title. Track count and date now tell them apart, and if that is not enough, both stay in the list. What earlier versions had noted for the search is looked up again.\n- Fixed: the same mix-up on a page that several artists share, if the two albums also have the same length. Each album is now offered with the right artist.\n- Fixed: if you chose an artist while the page was still being checked, the result of that check could replace your choice. It no longer counts, and the page is completed for what you chose. Artists for whom you have chosen something are checked once more after the update, in case this happened before.\n- Fixed: if two profiles of the same name were checked at the same time, you could be asked which artist is meant although the other check had just found out.\n- Fixed: a page did not refresh by itself if a check hid or added other releases than before, but just as many.\n- Fixed: a profile that was empty once stayed hidden in the search for good. It is now looked at again after 30 days.",
-  "download_url": "https://github.com/Kelsios/tidal-artist-fix/releases/download/v1.1.1/tidal-artist-fix-1.1.1.mpp",
+  "created_at": "2027-01-02T11:52:56",
+  "description": "- Fixed: *Save log* could save an empty log, because Android no longer had the lines. The log is now kept in a file of its own, 1 MB at most, and also survives a restart of the app. Its size is shown next to *Save log*, and *Delete everything* deletes it as well.\n- Fixed: the list of artists you follow was only read once a day. It is now read again right after you follow or unfollow somebody, when the app starts, when you come back to it after an hour, and when you open the settings of Artist Fix. Artists you have just followed are checked right away, and the number in the settings counts up while you watch.\n- Fixed: after *Delete everything*, it could take hours until the artists you follow were known again.",
+  "download_url": "https://github.com/Kelsios/tidal-artist-fix/releases/download/v1.1.2/tidal-artist-fix-1.1.2.mpp",
   "signature_download_url": "",
-  "version": "1.1.1"
+  "version": "1.1.2"
 }
