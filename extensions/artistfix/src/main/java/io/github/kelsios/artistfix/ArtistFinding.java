@@ -96,6 +96,10 @@ public final class ArtistFinding {
     final Map<String, Map<String, Object>> emptyRows = new LinkedHashMap<>();
     /** A release of the last days is among them that Apple does not have yet, so it may not be clear whose it is. */
     boolean unsettled;
+    /** What the user had chosen when the check began, or null. Not stored. */
+    ArtistFinder.Choice choice;
+    /** Other profiles of this name for which it was settled by then whose they are. Not stored. */
+    Set<String> met = new HashSet<>();
     /** For the next check. Stored on its own, because no page needs it. */
     ArtistMemory memory;
     /** What happened, for the log. */
@@ -266,14 +270,17 @@ public final class ArtistFinding {
                 }
             }
         }
+        Set<String> otherAlbumIds = new HashSet<>();
         for (Map<String, Object> release : added) {
             if (!hiddenReleases.contains(ArtistPage.id(release))) {
                 own.add(release);
+                otherAlbumIds.add(ArtistPage.id(release));
             }
         }
         for (Map<String, Object> release : releasesLeftOut) {
             if (shownReleases.contains(ArtistPage.id(release))) {
                 own.add(release);
+                otherAlbumIds.add(ArtistPage.id(release));
             }
         }
 
@@ -325,7 +332,7 @@ public final class ArtistFinding {
         }
         List<Map<String, Object>> guestAlbums = new ArrayList<>(appearsOn);
         guestAlbums.removeIf(album -> hiddenReleases.contains(ArtistPage.id(album)));
-        return new ArtistCorrection(own, foreign, ArtistPage.mostPopular(songs), others,
+        return new ArtistCorrection(own, otherAlbumIds, foreign, ArtistPage.mostPopular(songs), others,
                 !foreign.isEmpty(), mixed, shownCredits, shownIds, ranks, guestAlbums, creditsKnown, emptyRows, complete, atMs);
     }
 

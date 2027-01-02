@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed: two different artists of the same name could be listed as one in the search if both have an album of the same title. Track count and date now tell them apart, and if that is not enough, both stay in the list. What earlier versions had noted for the search is looked up again.
+- Fixed: the same mix-up on a page that several artists share, if the two albums also have the same length. Each album is now offered with the right artist.
+- Fixed: if you chose an artist while the page was still being checked, the result of that check could replace your choice. It no longer counts, and the page is completed for what you chose. Artists for whom you have chosen something are checked once more after the update, in case this happened before.
+- Fixed: if two profiles of the same name were checked at the same time, you could be asked which artist is meant although the other check had just found out.
+- Fixed: a page did not refresh by itself if a check hid or added other releases than before, but just as many.
+- Fixed: a profile that was empty once stayed hidden in the search for good. It is now looked at again after 30 days.
+
 ## 1.1.0
 
 **New releases are noticed by themselves**

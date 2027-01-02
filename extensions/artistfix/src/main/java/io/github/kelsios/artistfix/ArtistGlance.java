@@ -93,17 +93,22 @@ final class ArtistGlance {
         if (known == null) {
             return out;
         }
+        // On joint releases, Apple only gives the ID of whoever is named first.
+        known.removeIf(r -> !name.isCredited(r.credit));
+        List<Map<String, Object>> asked = new ArrayList<>();
+        for (List<Map<String, Object>> sample : samples.values()) {
+            asked.addAll(sample);
+        }
         for (Map.Entry<String, List<Map<String, Object>>> sample : samples.entrySet()) {
             Map<String, Integer> votes = new HashMap<>();
             int all = 0;
             for (Map<String, Object> data : sample.getValue()) {
-                for (ArtistAlbumMatcher.Release r : known) {
-                    // On joint releases, Apple only gives the ID of whoever is named first.
-                    if (name.isCredited(r.credit) && r.hasTitleOf(data)) {
-                        votes.merge(r.artistId, 1, Integer::sum);
-                        all++;
-                        break;
-                    }
+                String whose = whose(data, known, asked);
+                if (whose != null) {
+                    all++;
+                }
+                if (whose != null && !whose.isEmpty()) {
+                    votes.merge(whose, 1, Integer::sum);
                 }
             }
             String owner = "";
@@ -113,5 +118,48 @@ final class ArtistGlance {
             out.put(sample.getKey(), new ArtistGlance(owner, found.get(sample.getKey()).size()));
         }
         return out;
+    }
+
+    /**
+     * Apple answers for all barcodes at once and does not say which release belongs to which. Artists of the
+     * same name may well have albums of the same name, so the title alone proves nothing.
+     *
+     * @param asked everything whose barcode was in the question
+     * @return Apple's ID of the artist, "" when it could be one or the other, or null when Apple does not have it
+     */
+    private static String whose(
+            Map<String, Object> data, List<ArtistAlbumMatcher.Release> known, List<Map<String, Object>> asked) {
+        String whose = null;
+        int best = 0;
+        for (ArtistAlbumMatcher.Release r : known) {
+            int fit = fit(r, data);
+            boolean better = false;
+            boolean equal = false;
+            for (Map<String, Object> other : asked) {
+                better |= fit(r, other) > fit;
+                // From the same day it is another version of the same release.
+                equal |= fit(r, other) == fit && !dateOf(other).equals(dateOf(data));
+            }
+            // What fits something else better is the answer to that.
+            if (fit == 0 || fit < best || better) {
+                continue;
+            }
+            String artist = equal ? "" : r.artistId;
+            whose = fit > best || artist.equals(whose) ? artist : "";
+            best = fit;
+        }
+        return whose;
+    }
+
+    /** Whether a release at Apple has the length or the day of one on TIDAL of the same title: 2 for both, 1 for one of them. */
+    private static int fit(ArtistAlbumMatcher.Release r, Map<String, Object> data) {
+        if (!r.hasTitleOf(data)) {
+            return 0;
+        }
+        return (r.isSameAs(data) ? 1 : 0) + (ArtistAlbumMatcher.sameDay(r.date, dateOf(data)) ? 1 : 0);
+    }
+
+    private static String dateOf(Map<String, Object> data) {
+        return Json.str(data, "releaseDate", "");
     }
 }

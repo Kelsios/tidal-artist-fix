@@ -176,6 +176,10 @@ public final class ArtistAlbumMatcher {
         return out;
     }
 
+    static boolean sameDay(String a, String b) {
+        return a.length() >= 10 && b.length() >= 10 && a.substring(0, 10).equals(b.substring(0, 10));
+    }
+
     /** "Run From You (Original Mix)" and "Run from You". Expects normalized titles. */
     static boolean similar(String a, String b) {
         return Math.min(a.length(), b.length()) >= 4 && (a.startsWith(b) || b.startsWith(a));

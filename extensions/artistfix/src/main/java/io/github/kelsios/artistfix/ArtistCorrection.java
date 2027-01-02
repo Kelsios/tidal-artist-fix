@@ -1,5 +1,6 @@
 package io.github.kelsios.artistfix;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -9,6 +10,8 @@ public final class ArtistCorrection {
 
     /** Releases of this artist from all profiles, exactly as TIDAL sent them. */
     public final List<Map<String, Object>> albums;
+    /** Those of {@link #albums} that the main profile does not have. */
+    final Set<String> otherAlbumIds;
     /** Releases on those profiles that belong to somebody else. */
     public final Set<String> foreignIds;
     /** This artist's popular tracks from all profiles, each recording once. */
@@ -46,6 +49,7 @@ public final class ArtistCorrection {
 
     ArtistCorrection(
             List<Map<String, Object>> albums,
+            Set<String> otherAlbumIds,
             Set<String> foreignIds,
             List<Map<String, Object>> tracks,
             Set<String> otherTrackIds,
@@ -61,6 +65,7 @@ public final class ArtistCorrection {
             long atMs
     ) {
         this.albums = albums;
+        this.otherAlbumIds = otherAlbumIds;
         this.foreignIds = foreignIds;
         this.tracks = tracks;
         this.otherTrackIds = otherTrackIds;
@@ -74,5 +79,37 @@ public final class ArtistCorrection {
         this.emptyRows = emptyRows;
         this.complete = complete;
         this.atMs = atMs;
+    }
+
+    /**
+     * True when a page that was loaded with one of them shows the same as with the other. Releases are sorted by
+     * date and songs by popularity when the page is put together, so their order here does not matter.
+     */
+    boolean looksLike(ArtistCorrection other) {
+        return other != null && strict == other.strict
+                && foreignIds.equals(other.foreignIds) && albumsToSee().equals(other.albumsToSee())
+                && songsToSee().equals(other.songsToSee())
+                && creditsKnown == other.creditsKnown && creditsToSee().equals(other.creditsToSee())
+                && ArtistPage.ids(appearsOn).equals(ArtistPage.ids(other.appearsOn))
+                && emptyRows.keySet().equals(other.emptyRows.keySet());
+    }
+
+    /** Where nothing is anybody else's, TIDAL's own list has everything but what was added. */
+    private Set<String> albumsToSee() {
+        return shared || strict ? ArtistPage.ids(albums) : otherAlbumIds;
+    }
+
+    /** What the page itself has room for. Further down, songs come and go with every check. */
+    private Set<String> songsToSee() {
+        boolean different = shared || strict || !otherTrackIds.isEmpty();
+        return ArtistPage.ids(tracks.subList(0, different ? Math.min(tracks.size(), ArtistPage.MIN_TRACKS) : 0));
+    }
+
+    private Set<String> creditsToSee() {
+        Set<String> out = new HashSet<>();
+        for (Set<String> ids : creditIds.values()) {
+            out.addAll(ids);
+        }
+        return out;
     }
 }

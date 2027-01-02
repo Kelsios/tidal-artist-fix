@@ -278,6 +278,11 @@ public final class ArtistBook {
             return best == null ? "" : ArtistPage.text(best, "title");
         }
 
+        /** When the artist's own page was last looked at, even if it is to be checked again. */
+        long seenMs() {
+            return Math.max(atMs, lookedMs);
+        }
+
         /** True when both profiles are known to show the same artist. */
         boolean isSameArtist(Entry other) {
             return key.equals(other.key) && !Collections.disjoint(artists, other.artists);
@@ -315,6 +320,7 @@ public final class ArtistBook {
     /** With more artists than this, "show everyone" was chosen, which does not say who is who. */
     private static final int MOST_ARTISTS = 3;
 
+    private static final long NEVER = -1L;
     private static final long HOUR = 60L * 60_000L;
     /** Gaps mostly come from a bad connection, which is soon over. */
     private static final long RETRY_MS = HOUR / 4L;
@@ -330,9 +336,11 @@ public final class ArtistBook {
     private static final int MOST_GLANCES = 400;
     private static final int VERSION = 1;
     /** Goes up when {@link ArtistFinder} decides differently. */
-    private static final int METHOD = 10;
+    private static final int METHOD = 11;
     /** Since then, only pages on which something is hidden are decided about differently. */
     private static final int SAME_WITHOUT_STRAYS = 8;
+    /** Since then, only what the user chose may be wrong, because a check that was still running could undo it. */
+    private static final int SAME_WITHOUT_CHOICE = 10;
 
     private final File dir;
     private final Map<String, Entry> entries = new ConcurrentHashMap<>();
@@ -424,7 +432,7 @@ public final class ArtistBook {
     /** Whether to ask TIDAL if there is anything new for an artist whose result is still good otherwise. */
     boolean isTimeToLook(String artistId, long nowMs, long everyMs) {
         Entry entry = entry(artistId);
-        return entry != null && age(nowMs, Math.max(entry.atMs, entry.lookedMs)) >= everyMs;
+        return entry != null && age(nowMs, entry.seenMs()) >= everyMs;
     }
 
     /**
@@ -467,13 +475,17 @@ public final class ArtistBook {
     }
 
     /**
-     * Stores a new result.
+     * Stores a new result, unless the user has chosen something else since the check began. Then the page stays
+     * the way it was chosen, and the artist is still due.
      *
      * @return true when the page looks different from now on, or the user has to choose
      */
     synchronized boolean put(ArtistFinding finding) {
         Entry before = entry(finding.artistId);
         ArtistFinder.Choice choice = before == null ? null : before.choice;
+        if (!isAsChosen(finding)) {
+            return false;
+        }
         if (before != null && before.complete && !finding.complete
                 && (before.atMs == 0L || age(finding.atMs, before.atMs) < 2L * FINE_MS)) {
             // A result with gaps must not replace a good one. Ask again later.
@@ -483,13 +495,46 @@ public final class ArtistBook {
             }
             return false;
         }
-        store(finding, choice);
+        ArtistCorrection shown = page(finding.artistId);
+        ArtistCorrection page = store(finding, choice);
+        List<Entry> missed = missedBy(finding);
+        for (Entry other : missed) {
+            tell(entries.get(finding.artistId), other);
+        }
+        if (!missed.isEmpty()) {
+            save();
+        }
         Entry after = entries.get(finding.artistId);
         return after.state != (before == null ? State.FINE : before.state)
-                || before != null && (after.hidden != before.hidden || after.added != before.added
-                || after.songs != before.songs
-                // A page without a clear owner only shows what is known to be the artist's.
-                || finding.mixed && after.own != before.own);
+                || after.state == State.CORRECTED && !page.looksLike(shown);
+    }
+
+    /**
+     * True when a result does not take everything into account, because the user has chosen something else since the
+     * check began, or another profile of the name has been settled. Then the artist has to be checked once more.
+     */
+    boolean isOvertaken(ArtistFinding finding) {
+        return !isAsChosen(finding) || !missedBy(finding).isEmpty();
+    }
+
+    private boolean isAsChosen(ArtistFinding finding) {
+        Entry entry = entry(finding.artistId);
+        return ArtistFinder.Choice.areSame(entry == null ? null : entry.choice, finding.choice);
+    }
+
+    /** Profiles that would have told this one what they are, had it been known already. */
+    private List<Entry> missedBy(ArtistFinding finding) {
+        List<Entry> out = new ArrayList<>();
+        Entry entry = entry(finding.artistId);
+        if (entry != null) {
+            for (Namesake other : namesakes(finding.artistId, new ArtistName(finding.name), Collections.<String>emptySet())) {
+                Entry settled = entries.get(other.profileId);
+                if (settled != null && !finding.met.contains(other.profileId) && concerns(settled, entry)) {
+                    out.add(settled);
+                }
+            }
+        }
+        return out;
     }
 
     /**
@@ -570,7 +615,8 @@ public final class ArtistBook {
         return out;
     }
 
-    private void store(ArtistFinding finding, ArtistFinder.Choice choice) {
+    /** @return what the page would have to show, or null */
+    private ArtistCorrection store(ArtistFinding finding, ArtistFinder.Choice choice) {
         ArtistCorrection page = finding.resolve();
         State state = finding.mixed && choice == null && !finding.fromLibrary
                 ? State.MIXED : page != null ? State.CORRECTED : State.FINE;
@@ -591,6 +637,7 @@ public final class ArtistBook {
         }
         oldFileOf(finding.artistId).delete();
         save();
+        return page;
     }
 
     /** What was just settled may answer the question on other profiles of this name, or complete them. */
@@ -599,11 +646,19 @@ public final class ArtistBook {
             return;
         }
         for (Entry e : new ArrayList<>(entries.values())) {
-            if (e != settled && e.key.equals(settled.key) && (e.state == State.MIXED || e.isSameArtist(settled))) {
-                boolean included = e.related.contains(settled.artistId) || e.aliases.contains(settled.artistId);
-                entries.put(e.artistId, new Entry(e, 0L, e.complete, e.behind || !included));
+            if (e != settled && e.key.equals(settled.key) && concerns(settled, e)) {
+                tell(e, settled);
             }
         }
+    }
+
+    private static boolean concerns(Entry settled, Entry e) {
+        return e.state == State.MIXED || e.isSameArtist(settled);
+    }
+
+    private void tell(Entry e, Entry settled) {
+        boolean included = e.related.contains(settled.artistId) || e.aliases.contains(settled.artistId);
+        entries.put(e.artistId, new Entry(e, 0L, e.complete, e.behind || !included));
     }
 
     /** @param followed TIDAL's IDs of the artists the user follows */
@@ -696,27 +751,49 @@ public final class ArtistBook {
     }
 
     private boolean isEmpty(String id) {
+        Glance glance = glances.get(id);
+        Entry own = checked(id);
+        // Whatever was seen last counts.
+        if (glance != null && glance.atMs > (own == null ? emptyAt(id) : own.seenMs())) {
+            return glance.seen.releases == 0;
+        }
+        return emptyAt(id) != NEVER;
+    }
+
+    /** The entry of a profile whose own check says whether it is empty, or null. */
+    private Entry checked(String id) {
         Entry own = entries.get(id);
         // Older versions did not write that down.
-        if (own != null && (own.empty || own.atMs != 0L)) {
-            return own.empty;
+        return own != null && (own.empty || own.atMs != 0L || !own.artists.isEmpty()) ? own : null;
+    }
+
+    /** When a check last found that there is nothing at all on a profile, or {@link #NEVER}. */
+    private long emptyAt(String id) {
+        Entry own = checked(id);
+        if (own != null) {
+            return own.empty ? own.seenMs() : NEVER;
         }
+        long at = NEVER;
         for (Entry e : entries.values()) {
-            if (e.emptyProfiles.contains(id)) {
-                return true;
-            }
+            at = e.emptyProfiles.contains(id) ? Math.max(at, e.atMs) : at;
         }
-        Glance glance = glances.get(id);
-        return glance != null && glance.seen.releases == 0;
+        return at;
     }
 
     /** Whether a quick look at a profile would tell something new. */
     boolean isWorthAGlance(String id, long nowMs) {
         load();
-        Entry e = entryFor(id);
         Glance glance = glances.get(id);
-        return (e == null || e.artists.isEmpty() && (e.state == State.MIXED || e.atMs == 0L)) && !isEmpty(id)
-                && (glance == null || age(nowMs, glance.atMs) > FINE_MS);
+        if (glance != null && age(nowMs, glance.atMs) <= FINE_MS) {
+            return false;
+        }
+        long emptyAt = emptyAt(id);
+        if (emptyAt != NEVER) {
+            // Somebody may have released something there in the meantime.
+            return age(nowMs, emptyAt) > FINE_MS;
+        }
+        Entry e = entryFor(id);
+        return e == null || e.artists.isEmpty() && (e.state == State.MIXED || e.atMs == 0L);
     }
 
     synchronized void putGlances(Map<String, ArtistGlance> seen, long nowMs) {
@@ -948,7 +1025,8 @@ public final class ArtistBook {
             int method = Json.intVal(root, "method", 0);
             for (Object o : Json.arr(root, "artists")) {
                 Entry entry = new Entry(ArtistAlbumMatcher.asMap(o));
-                if (method != METHOD && (method < SAME_WITHOUT_STRAYS || entry.hidden > 0 || entry.choosable)) {
+                if (method != METHOD && (method < SAME_WITHOUT_STRAYS || entry.choice != null
+                        || method < SAME_WITHOUT_CHOICE && (entry.hidden > 0 || entry.choosable))) {
                     // Older versions did not write down whose page it is, or how much of it.
                     ArtistFinding finding = entry.artists.isEmpty() || entry.own == 0 ? finding(entry.artistId) : null;
                     entry = finding == null ? entry : new Entry(finding, entry.state, entry.choice);
@@ -956,7 +1034,8 @@ public final class ArtistBook {
                 }
                 entries.put(entry.artistId, entry);
             }
-            List<Object> seen = Json.arr(root, "glances");
+            // Quick looks are quickly repeated.
+            List<Object> seen = method != METHOD ? null : Json.arr(root, "glances");
             for (Object o : seen == null ? Collections.emptyList() : seen) {
                 Map<String, Object> glance = ArtistAlbumMatcher.asMap(o);
                 glances.put(Json.str(glance, "id", ""), new Glance(new ArtistGlance(Json.str(glance, "artist", ""),

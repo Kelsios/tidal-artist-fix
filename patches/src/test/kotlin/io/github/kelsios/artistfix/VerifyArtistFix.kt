@@ -158,7 +158,7 @@ private class Api(val loader: ClassLoader) {
         val others = tracks(own.filter { it !in p.getValue(opened) }).map { parse(wrap(it)) }.filter { data(it)["isrc"] !in recordings }
         val sorted = pageCls.getDeclaredMethod("mostPopular", List::class.java).apply { isAccessible = true }.invoke(null, mine + others)
         return resolvedCls.declaredConstructors.single().apply { isAccessible = true }.newInstance(
-            own.map { parse(json(it)) }, foreign.map { it.id.toString() }.toSet(), sorted, others.map { data(it)["id"].toString() }.toSet(),
+            own.map { parse(json(it)) }, own.filter { it !in p.getValue(opened) }.map { it.id.toString() }.toSet(), foreign.map { it.id.toString() }.toSet(), sorted, others.map { data(it)["id"].toString() }.toSet(),
             p.getValue(opened).any { it in foreign }, strict,
             credits.orEmpty().values.flatten().map { parse(it.new()) }, credits.orEmpty().map { (id, songs) -> "$id" to songs.map { "${it.id}" }.toSet() }.toMap(), order.mapIndexed { i, song -> "${song.id}" to i }.toMap(),
             appearsOn.map { parse(json(it)) }, credits != null, emptyRows, true, 0L,

@@ -215,6 +215,7 @@ private class Finder(classesDir: File) {
     private fun <T> unwrap(block: () -> T): T = try { block() } catch (e: InvocationTargetException) { throw e.targetException }
     private fun make(name: String, vararg args: Any?): Any = unwrap { cls(name).declaredConstructors.single { it.parameterCount == args.size }.apply { isAccessible = true }.newInstance(*args) }
     fun call(o: Any, name: String, vararg args: Any?): Any? = unwrap { o.javaClass.declaredMethods.single { it.name == name && it.parameterCount == args.size && !it.isSynthetic }.apply { isAccessible = true }.invoke(o, *args) }
+    fun set(o: Any, name: String, value: Any?) = o.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(o, value)
     fun get(o: Any, name: String): Any? = o.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(o)
 
     fun static(type: String, name: String, vararg args: Any?): Any? = unwrap { cls(type).declaredMethods.single { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(null, *args) }
@@ -245,6 +246,7 @@ private class Finder(classesDir: File) {
         // Everything must survive being stored.
         runUnstored(world, id, choice, at, batch)?.let { finding ->
             unwrap { cls("ArtistFinding").getDeclaredMethod("fromJson", String::class.java).apply { isAccessible = true }.invoke(null, call(finding, "toJson")) }
+                .also { stored -> for (field in listOf("choice", "met")) set(stored, field, get(finding, field)) }
         }
 
     @Suppress("UNCHECKED_CAST")
@@ -1031,6 +1033,10 @@ internal fun verifyFinder(classesDir: File) {
         },
         "new releases are noticed, wherever TIDAL files them" to { testNews(f) },
         "what is remembered, and for how long" to { testMemory(f) },
+        "two artists of one name with albums of one name" to { testSameTitles(f) },
+        "what the user chooses while a check is running stays" to { testOvertaken(f) },
+        "a page is loaded again when it shows something else" to { testLooks(f) },
+        "an empty profile is looked at again" to { testEmpty(f) },
         "a second check finds the same with fewer calls" to {
             check(f.differences.isEmpty()) { f.differences.map { it.substringAfter(" ").substringBefore(":") }.groupingBy { it }.eachCount().toString() + f.differences.filter { "releasesLeftOut" !in it.take(40) }.take(9).joinToString("\n\n") + "\n\n${f.differences.size} of ${f.repeated.size}" }
             val (first, second) = f.repeated.sumOf { it.second } to f.repeated.sumOf { it.third }
@@ -1669,6 +1675,247 @@ private fun testBatch(f: Finder) {
     check(answers.all { it.get(5, java.util.concurrent.TimeUnit.SECONDS) == null })
 }
 
+private fun echo(artist: Long, title: String, tracks: Int, date: String, stores: String = "gr us") =
+    if (artist == 901L) Apple(artist, "Echo", title, tracks, date, "Rock", "℗ 2020 Cave Records", stores) else Apple(artist, "Echo", title, tracks, date, "Electronic", "℗ 2025 Pulse Audio", stores)
+
+private val echoRock = listOf("Stones" to "2014-03-07", "Rivers" to "2016-05-20", "Mountains" to "2018-09-14", "Valleys" to "2019-10-04", "Roads" to "2021-02-12").map { (title, date) -> echo(901, title, 9, date) }
+
+private fun echoes(vararg profiles: List<Tidal>, atApple: List<Apple>, reverse: Boolean = false): World {
+    val artists = atApple.groupBy { it.artist }.map { (id, all) -> id to Triple("Echo", all.first().genre, all) }
+    return World((if (reverse) artists.reversed() else artists).toMap(), profiles.withIndex().associate { (i, all) -> 101 + i to ("Echo" to all) })
+}
+
+/** Apple does not say which release belongs to which barcode, and the first title that fitted was taken. */
+private fun testSameTitles(f: Finder) {
+    fun owners(atApple: List<Apple>, vararg profiles: List<Tidal>): List<String> {
+        val (one, other) = listOf(false, true).map { reverse -> f.seen(f.glance(echoes(*profiles, atApple = atApple, reverse = reverse), profiles.indices.map { "${101 + it}" }, "Echo")).let { seen -> profiles.indices.map { seen.getValue("${101 + it}").first } } }
+        check(one == other) { "Apple's order must not matter: $one $other" }
+        return one
+    }
+    fun expect(what: String, got: List<String>, vararg want: String) = check(got == want.toList()) { "$what: $got" }
+    fun two(a: Apple, b: Apple, known: List<Apple> = listOf(a, b)) = owners(known, listOf(a.onTidal()), listOf(b.onTidal()))
+    val home = echo(901, "Home", 8, "2020-06-01")
+    expect("another length and year", two(home, echo(902, "Home", 11, "2025-11-02")), "901", "902")
+    expect("another year", two(home, echo(902, "Home", 8, "2025-11-02")), "901", "902")
+    expect("another length", two(home, echo(902, "Home", 11, "2020-06-01")), "901", "902")
+    expect("another day", two(echo(901, "Home", 1, "2025-02-07"), echo(902, "Home", 1, "2025-11-14")), "901", "902")
+    expect("nothing to tell them apart", two(home, echo(902, "Home", 8, "2020-06-01")), "", "")
+    // Apple does not have everything. What is missing must not become the other artist's.
+    for (b in listOf(echo(902, "Home", 11, "2025-11-02"), echo(902, "Home", 8, "2025-11-02"))) expect("only one is known", two(home, b, listOf(home)), "901", "")
+    expect("only one single is known", two(echo(901, "Home", 1, "2025-02-07"), echo(902, "Home", 1, "2025-11-14"), listOf(echo(902, "Home", 1, "2025-11-14"))), "", "902")
+
+    // Reissues and longer versions are still recognised.
+    val later = Tidal("Home", 8, "2020-09-18", "(C) 2020 Cave Records", "0${home.upc}")
+    expect("another day at Apple", owners(listOf(home), listOf(later)), "901")
+    expect("with a video", owners(listOf(home), listOf(Tidal("Home", 9, "2020-06-01", "(C) 2020 Cave Records", "0${home.upc}"))), "901")
+    expect("two versions on two profiles", owners(listOf(home), listOf(home.onTidal()), listOf(unknown("Home", 8, "2020-06-01", "(C) 2020 Cave Records"))), "901", "901")
+    expect("two that fit equally well", owners(listOf(home), listOf(later), listOf(unknown("Home", 8, "2025-11-02", "(C) 2025 Pulse Audio"))), "", "")
+    expect("another title altogether", owners(listOf(home), listOf(Tidal("House", 8, "2020-06-01", "(C) 2020 Cave Records", "0${home.upc}"))), "")
+    val haus = echo(902, "Haus", 8, "2021-06-01")
+    expect("...says nothing", owners(listOf(home, haus), listOf(home.onTidal(), haus.onTidal(title = "House"))), "901")
+    // One has the length and the other one the day.
+    expect("something of both", owners(listOf(echo(901, "Home", 10, "2020-06-01"), echo(902, "Home", 9, "2025-11-02")), listOf(Tidal("Home", 10, "2025-11-02", "(C)", "0${home.upc}"), Tidal("x", 1, "2020-01-01", "(C)", "0${echo(901, "Home", 10, "").upc}"), Tidal("y", 1, "2020-01-01", "(C)", "0${echo(902, "Home", 9, "").upc}"))), "")
+    expect("what is unclear counts against it", owners(listOf(home, echoRock[0]), listOf(later, echoRock[0].onTidal()), listOf(unknown("Home", 8, "2025-11-02", "(C) 2025 Pulse Audio"))), "", "")
+
+    // Both on one page that is nobody's: each has to be offered with the artist whose it is.
+    val rock = echoRock.take(2) + home
+    val electronic = listOf(echo(902, "Home", 8, "2025-11-02"), echo(902, "Signal", 11, "2025-11-03"), echo(902, "Noise", 12, "2026-02-06"))
+    for (reverse in listOf(false, true)) {
+        val finding = checkNotNull(f.runUnstored(echoes((rock + electronic).map { it.onTidal() }, atApple = rock + electronic, reverse = reverse), 101))
+        @Suppress("UNCHECKED_CAST")
+        val groups = (f.get(finding, "groups") as List<Any>).associate { g -> f.get(g, "key") to (f.get(g, "releases") as List<Map<String, Map<String, Any?>>>).map { "${it.getValue("data")["id"]}" }.toSet() }
+        check(f.mixed(finding) && groups == mapOf("901" to rock.map { "${it.onTidal().id}" }.toSet(), "902" to electronic.map { "${it.onTidal().id}" }.toSet())) { "$reverse: $groups ${f.notes(finding)}" }
+    }
+}
+
+private fun testOvertaken(f: Finder) {
+    val dir = Files.createTempDirectory("overtaken").toFile()
+    try {
+        val book = f.book(dir)
+        fun entry(b: Any = book) = f.call(b, "entry", "84245778")
+        fun choice() = f.get(entry()!!, "choice")
+        fun shown(b: Any = book) = f.groups(f.call(b, "finding", "84245778")!!).filterValues { it.first }.keys
+        fun check() = checkNotNull(f.run(world, 84245778, entry()?.let { f.get(it, "choice") }))
+        fun due() = f.call(book, "isDue", "84245778", NOW) as Boolean
+        f.call(book, "put", check())
+        val late = check()
+        check(f.call(book, "isOvertaken", late) == false)
+        f.choose(book, 84245778, setOf(LEX))
+        check(f.call(book, "isOvertaken", late) == true && f.call(book, "put", late) == false)
+        for (b in listOf(book, f.book(dir))) check(shown(b) == setOf(LEX) && f.get(entry(b)!!, "artists") == setOf(LEX) && f.state(b, 84245778) == "CORRECTED") { "chosen during the first check" }
+        check(due()) { "and still has to be completed" }
+
+        // From one artist to another, and a single song.
+        val first = check()
+        f.choose(book, 84245778, setOf("994263197"))
+        f.call(book, "put", first)
+        check(shown() == setOf("994263197") && due())
+        val second = check()
+        f.choose(book, 84245778, setOf("994263197"), hideSongs = setOf("72"))
+        f.call(book, "put", second)
+        check(f.get(f.call(book, "finding", "84245778")!!, "hiddenSongs") == setOf("72") && due())
+        // There and back again: what was found out is right after all.
+        val third = check()
+        f.choose(book, 84245778, setOf(LEX))
+        f.choose(book, 84245778, setOf("994263197"), hideSongs = setOf("72"))
+        check(f.call(book, "isOvertaken", third) == false)
+        f.call(book, "put", third)
+        check(!due() && shown() == setOf("994263197"))
+        // A complete result must not be lost to one that began earlier.
+        val kept = choice()
+        f.call(book, "put", late)
+        check(!due() && shown() == setOf("994263197") && f.get(entry()!!, "complete") == true && choice() === kept)
+
+        // Choices from a file, for an artist who is being checked for the first time.
+        val other = f.book(File(dir, "other"))
+        val began = checkNotNull(f.run(world, 84245778))
+        f.call(other, "adopt", f.call(book, "choices"))
+        check(f.call(other, "put", began) == false && f.call(other, "page", "84245778") == null && f.call(other, "isDue", "84245778", NOW) == true)
+        f.call(other, "put", checkNotNull(f.run(world, 84245778, f.get(entry(other)!!, "choice"))))
+        check(shown(other) == setOf("994263197"))
+
+        // Everything is deleted while an artist is checked for whom something was chosen.
+        val chosen = check()
+        f.call(book, "clear", true)
+        check(f.call(book, "put", chosen) == false && entry() == null)
+
+        // Two profiles of one name at the same time: the mixed one is done last and has not heard of the other.
+        val pair = f.book(File(dir, "pair"))
+        val w = world.withThirdLex()
+        fun check(id: Int) = checkNotNull(f.run(w.apply { namesakes = { name -> f.call(pair, "namesakes", "$id", name, listOf("24728914")) as List<Any?> } }, id))
+        fun again() = (f.call(pair, "toCheckAgain") as List<*>).toSet()
+        val (mixed, main) = listOf(check(4001608), check(24728914))
+        f.call(pair, "put", main)
+        f.call(pair, "put", mixed)
+        check(f.state(pair, 4001608) == "MIXED" && f.call(pair, "isOvertaken", mixed) == true && again() == setOf("4001608")) { "${again()}" }
+        check(4001608).let { f.call(pair, "put", it); check(f.call(pair, "isOvertaken", it) == false) }
+        check(f.state(pair, 4001608) == "CORRECTED" && again() == setOf("24728914")) { "nobody has to be asked" }
+        // And the other way round: the main one has missed that the mixed one was settled.
+        f.call(pair, "put", main)
+        check(f.call(pair, "isOvertaken", main) == true && again() == setOf("24728914") && f.call(f.book(File(dir, "pair")), "isDue", "24728914", NOW) == true)
+        var rounds = 0
+        while (again().isNotEmpty()) { again().forEach { f.call(pair, "put", check((it as String).toInt())) }; check(++rounds < 4) { "this must come to an end" } }
+
+        // Two artists of one name have nothing to tell each other.
+        val jims = f.book(File(dir, "jims"))
+        val (singer, drummer) = listOf(37727159, 45456646).map { checkNotNull(f.run(jimWhite(), it)) }
+        f.call(jims, "put", singer)
+        f.call(jims, "put", drummer)
+        check(f.call(jims, "isOvertaken", drummer) == false && (f.call(jims, "toCheckAgain") as List<*>).isEmpty())
+
+        // Version 1.1.0 may have stored such a result. Only what the user chose is checked once more.
+        f.call(book, "put", f.run(world, 84245778))
+        f.call(book, "put", f.run(world, 4330373))
+        f.choose(book, 84245778, setOf(LEX))
+        f.call(book, "put", check())
+        f.call(book, "putGlances", f.glance(echoes(emptyList(), atApple = emptyList()), listOf("101"), "Echo"), NOW)
+        check((f.call(f.book(dir), "toCheckAgain") as List<*>).isEmpty() && f.call(f.book(dir), "isWorthAGlance", "101", NOW) == false)
+        File(dir, "index.json").let { it.writeText(it.readText().replace("\"method\":11", "\"method\":10")) }
+        check(f.call(f.book(dir), "toCheckAgain") == listOf("84245778") && f.call(f.book(dir), "isWorthAGlance", "101", NOW) == true) { "${f.call(f.book(dir), "toCheckAgain")}" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+private fun testLooks(f: Finder) {
+    val dir = Files.createTempDirectory("looks").toFile()
+    try {
+        val theirs = (1..3).map { echo(902, "Signal $it", 10 + it, "2025-11-0$it") }
+        val mine = echoRock.map { it.onTidal() }
+        fun world(strays: List<Apple>, more: List<Tidal> = emptyList(), own: List<Tidal> = mine) = echoes(own + strays.map { it.onTidal() }, more, atApple = echoRock + theirs)
+        fun run(w: World) = checkNotNull(f.run(w, 101)).also { check(!f.mixed(it)) { "${f.notes(it)}" } }
+        var n = 0
+        /** Whether the page is loaded again when [after] follows [before]. */
+        fun again(before: World, after: World, touch: (Any) -> Unit = {}): Boolean {
+            val at = File(dir, "${n++}")
+            val book = f.book(at)
+            f.call(book, "put", run(before))
+            val result = run(after).also(touch)
+            // Also when the page before has to be read from storage first.
+            val (fresh, known) = listOf(f.book(at), book).map { f.call(it, "put", result) as Boolean }
+            return fresh.also { check(known == fresh) }
+        }
+        check(!again(world(theirs.take(1)), world(theirs.take(1)))) { "nothing has changed" }
+        check(!again(world(theirs.take(2)), world(theirs.take(2).reversed()))) { "another order" }
+        check(again(world(theirs.take(1)), world(theirs.take(2)))) { "one more is hidden" }
+        check(again(world(theirs.take(1)), world(theirs.drop(1).take(1)))) { "another one is hidden" }
+        // What was added from another profile.
+        val (a, b) = listOf("Winter", "Summer").map { title -> echoRock[0].let { Tidal(title, 9, it.date, "(C) 2020 Cave Records", "0${echo(901, title, 9, it.date).upc}") } }
+        fun added(vararg there: Tidal) = echoes(mine, there.toList(), atApple = echoRock + listOf("Winter", "Summer").map { echo(901, it, 9, echoRock[0].date) }).apply { namesakes = { listOf(f.namesake(102, setOf("901"), false)) } }
+        check(f.added(run(added(a))) == setOf("Winter")) { "${f.added(run(added(a)))} ${f.notes(run(added(a)))}" }
+        check(!again(added(a), added(a)) && again(added(a), added(b))) { "another one is added" }
+        // His own new album is on TIDAL's page anyway. Next to somebody else's, its songs have to be known first.
+        val new = unknown("Coast", 9, "2022-01-01", "(C) 2022 Cave Records")
+        check(!again(added(a), echoes(mine + new, listOf(a), atApple = echoRock + echo(901, "Winter", 9, echoRock[0].date)).apply { namesakes = { listOf(f.namesake(102, setOf("901"), false)) } }))
+        check(again(world(theirs.take(1)), world(theirs.take(1), own = mine + new)))
+        // Songs and albums by others with the artist on them.
+        @Suppress("UNCHECKED_CAST")
+        fun Any.ids(profile: String) = (f.get(this, "creditIds") as MutableMap<String, Set<String>>).getOrPut(profile) { linkedSetOf() } as MutableSet<String>
+        check(again(added(a), added(a)) { it.ids("102") += "4711" } && !again(added(a), added(a)) { it.ids("103") }) { "a credit" }
+        @Suppress("UNCHECKED_CAST")
+        check(again(added(a), added(a)) { (f.get(it, "appearsOn") as MutableList<Any?>).add(mapOf("type" to "ALBUM", "data" to mapOf("id" to "4712"))) })
+        check(again(added(a), added(a)) { f.set(it, "creditsKnown", !(f.get(it, "creditsKnown") as Boolean)) })
+        @Suppress("UNCHECKED_CAST")
+        fun tracks(finding: Any) = f.get(finding, "addedTracks") as MutableList<Any?>
+        check(tracks(run(added(a))).isNotEmpty() && again(added(a), added(a)) { tracks(it).clear() }) { "a popular song" }
+
+        // While there is a question, the page stays as it is, whatever else turns up.
+        val question = f.book(File(dir, "question"))
+        fun ask(w: World) = f.call(question, "put", checkNotNull(f.run(w, 84245778)))
+        check(ask(world) == true && ask(world) == false && f.state(question, 84245778) == "MIXED")
+        check(ask(World(world.artists, world.profiles + (84245778 to world.profiles.getValue(84245778).let { (name, all) -> name to all.dropLast(1) }))) == false && f.state(question, 84245778) == "MIXED")
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+private fun testEmpty(f: Finder) {
+    val dir = Files.createTempDirectory("empty").toFile()
+    try {
+        val none = emptyList<String>()
+        val listed = linkedMapOf("101" to "Echo", "102" to "Echo")
+        fun look(book: Any, there: List<Tidal>, at: Long, vararg ids: String = arrayOf("101", "102")) =
+            f.call(book, "putGlances", f.glance(echoes(there, echoRock.map { it.onTidal() }, atApple = echoRock + echo(902, "Signal", 11, "2025-11-02")), ids.toList(), "Echo"), at)
+        fun worth(book: Any, at: Long, id: String = "101") = f.call(book, "isWorthAGlance", id, at) as Boolean
+        fun suppressed(book: Any) = f.call(book, "duplicates", listed, none) as Map<*, *>
+        val theirs = listOf(echo(902, "Signal", 11, "2025-11-02").onTidal())
+
+        // Known from a search only.
+        val searched = f.book(File(dir, "searched"))
+        look(searched, emptyList(), NOW)
+        check(!worth(searched, NOW + 29 * DAY) && worth(searched, NOW + 31 * DAY) && suppressed(searched) == mapOf("101" to "102")) { "left out until somebody has looked again" }
+        look(searched, emptyList(), NOW + 31 * DAY)
+        check(!worth(searched, NOW + 60 * DAY) && worth(searched, NOW + 62 * DAY) && suppressed(searched) == mapOf("101" to "102"))
+        look(searched, theirs, NOW + 62 * DAY)
+        for (b in listOf(searched, f.book(File(dir, "searched")))) check(suppressed(b).isEmpty() && !worth(b, NOW + 63 * DAY)) { "there is something now" }
+
+        // Known from checking another profile of the name.
+        val checked = f.book(File(dir, "checked"))
+        val other = echoes(emptyList(), echoRock.map { it.onTidal() }, atApple = echoRock)
+        val found = checkNotNull(f.run(other, 102))
+        check(f.get(found, "emptyProfiles") == setOf("101")) { "${f.get(found, "emptyProfiles")}" }
+        f.call(checked, "put", found)
+        check(!worth(checked, NOW + 29 * DAY) && worth(checked, NOW + 31 * DAY) && suppressed(checked) == mapOf("101" to "102"))
+        look(checked, theirs, NOW + 31 * DAY, "101")
+        check(suppressed(checked).isEmpty() && !worth(checked, NOW + 32 * DAY)) { "what was seen last counts" }
+        f.call(checked, "put", checkNotNull(f.run(other, 102, at = NOW + 40 * DAY)))
+        check(suppressed(checked) == mapOf("101" to "102")) { "also when it is gone again" }
+
+        // Known from its own page.
+        val opened = f.book(File(dir, "opened"))
+        look(opened, emptyList(), NOW - 20 * DAY)
+        f.call(opened, "put", checkNotNull(f.run(other, 101)))
+        f.call(opened, "recheckAll")
+        check(!worth(opened, NOW + 11 * DAY) && !worth(opened, NOW + 29 * DAY) && worth(opened, NOW + 31 * DAY) && suppressed(opened) == mapOf("101" to "102"))
+        f.call(opened, "put", checkNotNull(f.run(echoes(theirs, atApple = listOf(echo(902, "Signal", 11, "2025-11-02"))), 101, at = NOW + 2 * DAY)))
+        check(suppressed(opened).isEmpty() && !worth(opened, NOW + 90 * DAY)) { "the check knows better than the look before it" }
+        f.call(opened, "recheckAll")
+        check(suppressed(opened).isEmpty() && !worth(opened, NOW + 90 * DAY))
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
 private fun testStorage(f: Finder) {
     val dir = Files.createTempDirectory("storage").toFile()
     try {
@@ -1784,7 +2031,7 @@ private fun testNamesakes(f: Finder) {
             check(f.get(f.call(young, "entry", "24728914")!!, "complete") == true && f.call(young, "isUnfinished", "24728914") == true) { "and is worth mobile data" }
             f.call(young, "recheckAll")
             check(!ready(24728914, young))
-            f.call(young, "put", f.run(World(world.artists, world.profiles), 24728914))
+            f.call(young, "put", f.run(world.withThirdLex().apply { namesakes = { name -> f.call(young, "namesakes", "24728914", name, followed) as List<Any?> } }, 24728914))
             check(ready(24728914, young))
         } finally {
             late.deleteRecursively()

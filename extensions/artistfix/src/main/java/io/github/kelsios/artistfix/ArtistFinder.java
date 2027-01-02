@@ -138,6 +138,11 @@ final class ArtistFinder {
             this.hiddenReleases = hiddenReleases;
         }
 
+        /** The same for choices that may be null because there is none. */
+        static boolean areSame(Choice a, Choice b) {
+            return a == null ? b == null : a.isSameAs(b);
+        }
+
         /** True when both mean the same. */
         boolean isSameAs(Choice other) {
             return other != null && shown.equals(other.shown) && Objects.equals(hidden, other.hidden)
@@ -253,6 +258,10 @@ final class ArtistFinder {
         name = new ArtistName(written);
         knowledge.onName(written);
         finding = new ArtistFinding(url.artistId, written, nowMs);
+        finding.choice = choice;
+        for (ArtistBook.Namesake other : knowledge.namesakes(name)) {
+            finding.met.add(other.profileId);
+        }
         ArtistMemory earlier = knowledge.memory();
         memory = ArtistMemory.after(earlier, store, nowMs);
         before = memory.continues(earlier) ? earlier : null;
@@ -544,9 +553,11 @@ final class ArtistFinder {
             item.asked = true;
             int best = 0;
             for (Release r : found) {
-                // The answer may also hold what was asked for other artists.
+                // The answer may also hold what was asked for other artists. And artists of the same name may have
+                // albums of the same name and length, which only the date tells apart.
                 int fit = !r.hasTitleOf(item.data) ? 0
-                        : 1 + (name.isCredited(r.credit) ? 1 : 0) + (r.isSameAs(item.data) ? 2 : 0);
+                        : 2 * (1 + (name.isCredited(r.credit) ? 1 : 0) + (r.isSameAs(item.data) ? 2 : 0))
+                        + (ArtistAlbumMatcher.sameDay(r.date, ArtistPage.text(item.release, "releaseDate")) ? 1 : 0);
                 if (fit > best) {
                     best = fit;
                     item.apple = r;
@@ -562,7 +573,7 @@ final class ArtistFinder {
                 if (item.apple == null && (!shared || name.isCredited(r.credit))
                         && r.tracks == Json.intVal(item.data, "numberOfTracks", -2)
                         && (ArtistAlbumMatcher.similar(r.title, ArtistAlbumMatcher.normalizeTitle(ArtistPage.text(item.release, "title")))
-                        || sameDay(r.date, ArtistPage.text(item.release, "releaseDate")))) {
+                        || ArtistAlbumMatcher.sameDay(r.date, ArtistPage.text(item.release, "releaseDate")))) {
                     only = r;
                     fitting++;
                 }
@@ -1442,7 +1453,7 @@ final class ArtistFinder {
         }
         for (Release r : plausible) {
             // Same title and length can still be somebody else's.
-            if (r.isSameAs(item.data) && (sameDay(r.date, Json.str(item.data, "releaseDate", ""))
+            if (r.isSameAs(item.data) && (ArtistAlbumMatcher.sameDay(r.date, Json.str(item.data, "releaseDate", ""))
                     || ArtistClues.overlap(item.labels, ArtistClues.labels(r.copyright, name.key())))) {
                 return true;
             }
@@ -2013,10 +2024,6 @@ final class ArtistFinder {
             }
             open.removeIf(item -> item.asked);
         }
-    }
-
-    private static boolean sameDay(String a, String b) {
-        return a.length() >= 10 && b.length() >= 10 && a.substring(0, 10).equals(b.substring(0, 10));
     }
 
     private String apple(String query, String country) {

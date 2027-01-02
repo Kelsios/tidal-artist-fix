@@ -94,6 +94,10 @@ public final class ArtistFixInterceptor implements Interceptor {
     private final ThreadPoolExecutor aheadChecks;
     /** Opened artists whose check has been started or will be in a moment. */
     private final Set<String> planned = Collections.synchronizedSet(new HashSet<String>());
+    /** Opened artists whose check has to start over, see {@link ArtistBook#isOvertaken}. */
+    private final Set<String> overtaken = Collections.synchronizedSet(new HashSet<String>());
+    /** Artists for whom such a check has changed something that the open page does not show yet. */
+    private final Set<String> untold = Collections.synchronizedSet(new HashSet<String>());
     private final Map<String, Long> failedChecks = new ConcurrentHashMap<>();
     /** Quick looks for a search, by name. */
     private final Map<String, Future<?>> glances = new ConcurrentHashMap<>();
@@ -1147,6 +1151,15 @@ public final class ArtistFixInterceptor implements Interceptor {
      * @return false when there is no result
      */
     private boolean check(String artistId, AppleBatch batch) {
+        boolean done = checkOnce(artistId, batch);
+        // Nothing else would ask for it while the page stays open. In advance, the next round does.
+        while (batch == null && overtaken.remove(artistId)) {
+            done = checkOnce(artistId, null);
+        }
+        return done;
+    }
+
+    private boolean checkOnce(String artistId, AppleBatch batch) {
         boolean ahead = batch != null;
         // An opened artist does not wait for a check in advance.
         if (ahead && running.contains(artistId) || !(ahead ? runningAhead : running).add(artistId)) {
@@ -1210,9 +1223,19 @@ public final class ArtistFixInterceptor implements Interceptor {
             }
             // Also when something is missing: what Apple has said so far is still true.
             book.remember(artistId, finding.memory);
-            boolean news = book.put(finding);
+            boolean news = book.put(finding) | untold.remove(artistId);
             if (news) {
                 outdate(artistId);
+            }
+            if (book.isOvertaken(finding)) {
+                Trace.i("Check " + finding.name + " (" + artistId + "): there is something new to go by, so once more");
+                if (news) {
+                    untold.add(artistId);
+                }
+                if (!ahead) {
+                    overtaken.add(artistId);
+                }
+                return true;
             }
             ArtistBook.Entry after = book.entry(artistId);
             // The better result from before stays, so there is nothing to show, but this has to be repeated.

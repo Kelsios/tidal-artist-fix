@@ -43,7 +43,7 @@ public final class ArtistPage {
             ALBUMS, SINGLES, POPULAR, TABS, APPEARS_ON, "ARTIST_LIVE_ALBUMS", "ARTIST_COMPILATIONS"));
     /** The website shows at most this many releases per row and keeps the rest behind "View all". */
     private static final int ROW_LIMIT = 10;
-    private static final int MIN_TRACKS = 4;
+    static final int MIN_TRACKS = 4;
     private static final int MIN_ALBUMS = 4;
     private static final int QUEUE_LIMIT = 60;
     private static final Pattern VIEW_ALL = Pattern.compile("artist/([A-Z_]+)/view-all.*");
@@ -758,7 +758,7 @@ public final class ArtistPage {
         return "ALBUM".equals(text(release, "type").toUpperCase(Locale.ROOT)) ? ALBUMS : SINGLES;
     }
 
-    private static Set<String> ids(List<Map<String, Object>> releases) {
+    static Set<String> ids(List<Map<String, Object>> releases) {
         Set<String> out = new HashSet<>();
         for (Map<String, Object> release : releases) {
             out.add(id(release));
